@@ -2,7 +2,7 @@
 // 使い方: node build.mjs && node tests/ui-smoke.mjs
 // 骨組みは pm-knowledge の hub/tests/ui-smoke.mjs と同じ（DevTools Protocol を Node 標準の WebSocket で使う）。
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -61,7 +61,7 @@ function pageTools(ASSETS) {
   const err = (name, msg) => { const e = new Error(msg || name); e.name = name; return e; };
   let clock = Date.parse('2026-12-20T10:00:00+09:00');
   const tick = () => (clock += 60000);
-  const F = window.FAKE = { failWrite: null, failMkdir: null, failRead: null };
+  const F = window.FAKE = { failWrite: null, failMkdir: null, failRead: null, failRemove: null };
   class FFile {
     constructor(name, data, parent) { this.kind = 'file'; this.name = name; this.data = data; this.mtime = tick(); this.parent = parent; }
     async getFile() { if (F.failRead && F.failRead(this.name)) throw new DOMException('偽のフォルダが読み取りを断りました', 'NotReadableError'); return new File([this.data], this.name, { lastModified: this.mtime }); }
@@ -89,6 +89,11 @@ function pageTools(ASSETS) {
       if (e) { if (e.kind !== 'file') throw err('TypeMismatchError'); return e; }
       if (!o || !o.create) throw err('NotFoundError');
       const f = new FFile(n, new Uint8Array(0), this); this.map.set(n, f); return f;
+    }
+    async removeEntry(n) {
+      if (!this.map.has(n)) throw err('NotFoundError');
+      if (F.failRemove && F.failRemove(n)) throw new DOMException('消せません', 'NotAllowedError');
+      this.map.delete(n);
     }
     async queryPermission() { return 'granted'; }
     async requestPermission() { return 'granted'; }
@@ -139,6 +144,59 @@ function pageTools(ASSETS) {
   };
 }
 
+// ---------- Q&A の画面の道具（仕様 ③） ----------
+const QAFX = Object.fromEntries(['reply', 'reask', 'merge', 'broken'].map((n) => [n, readFileSync(join(here, 'fixtures', 'qa', n + '.md'), 'utf8')]));
+function qaTools(FX) {
+  window.QAFX = FX;
+  // クリップボードは偽物にして、書いた文を見る
+  window.CLIP = null;
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.CLIP = t; } } });
+  const QS = () => QbQaUi.state();
+  Object.assign(T, {
+    QS,
+    QA: 'A案件',
+    qaDir: '00_管理/notebooklm/qa',
+    card: (id) => document.querySelector('article.qa-card[data-id="' + id + '"]'),
+    cardIds: () => [...document.querySelectorAll('#qa-list article.qa-card')].map((a) => a.getAttribute('data-id')),
+    qaIdle: () => T.until(() => QS().loaded && !QS().saving && !QS().dirty && !QS().exporting),
+    /** フォルダを開いて Q&A に切り替え、読み終わるまで待つ */
+    qaOpen: async (spec) => {
+      await T.open(spec || { '00_管理/': null, '01/a.txt': 'x' });
+      QbApp.setArea('qa');
+      return T.until(() => QS().loaded);
+    },
+    setText: (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input')); },
+    /** 返答を貼って下見 → 取り込む */
+    qaImport: async (text) => {
+      T.setText('qa-paste', text);
+      T.btn('下見', T.sec('qa-import')).click();
+      await T.wait(10);
+      const b = T.btnStart('取り込む', T.sec('qa-import'));
+      if (!b) return false;
+      b.click();
+      return T.qaIdle();
+    },
+    /** カードの「直す」で値を変えて保存 */
+    qaEdit: async (id, vals) => {
+      T.btn('直す', T.card(id)).click();
+      await T.wait(10);
+      const form = T.card(id).querySelector('.qa-edit');
+      for (const [k, v] of Object.entries(vals)) {
+        const el = form.querySelector('[aria-label="' + ({ kind: '種類', status: '状態', source: '根拠', reason: '理由', note: '人のメモ', answer: '回答' })[k] + '"]');
+        el.value = v;
+      }
+      T.btn('保存', form).click();
+      await T.wait(10);
+      return T.qaIdle();
+    },
+    qaJson: async () => JSON.parse(await FAKE.text(T.qaDir + '/qa.json')),
+    block: (q, o) => {
+      o = Object.assign({ kind: '設計・開発', status: '確認済み', a: '回答' }, o);
+      return `## 新規\n種類: ${o.kind}\n状態: ${o.status}\n根拠: \n理由: \n### 質問\n${q}\n### 回答\n${o.a}\n`;
+    }
+  });
+}
+
 /** ページを開いて読み込みを待ち、道具を入れる。遷移と評価を同じ式に入れない */
 async function open() {
   const loaded = new Promise((r) => waiters.push(r));
@@ -147,6 +205,7 @@ async function open() {
   await sleep(150);
   await send('Runtime.evaluate', { expression: `(${pageTools})(${JSON.stringify(ASSETS)})` });
   await send('Runtime.evaluate', { expression: `window.BASE = ${JSON.stringify(BASE)};` });
+  await send('Runtime.evaluate', { expression: `(${qaTools})(${JSON.stringify(QAFX)})` });
 }
 // --shot <フォルダ>: 要所で画面を撮る（1440px と 390px・ライトとダーク）。見た目の確認用で、合否には関わらない
 const SHOT_AT = process.argv.indexOf('--shot');
@@ -449,6 +508,268 @@ try {
     await T.open(spec);
     return { ok: T.S().cut && T.sec('folder').textContent.includes('ファイルが 5,000 件を超えたので、そこで探すのを打ち切りました') && T.S().view.asis.length === 5000 };
   });
+  await open();
+  await run('「使い方と印の意味」を開くと全体の流れの図が出て、描き直しても 1 枚のまま', async () => {
+    const d = T.sec('help').querySelector('details');
+    d.open = true;
+    QbApp.render();
+    const svgs = T.sec('help').querySelectorAll('.help-flow svg');
+    const boxes = T.sec('help').querySelectorAll('.help-flow svg rect').length;
+    return { ok: T.sec('help').querySelector('details').open && svgs.length === 1 && boxes > 7 && T.sec('help').textContent.includes('① フォルダを選ぶ'), svgs: svgs.length, boxes };
+  });
+  // ================= Q&A（仕様 ③） =================
+  await open();
+  await run('Q&A: 切り替えても資料の絞り込みが残る・ステップは Q&A で隠れる・変換中も切り替えられる', async () => {
+    await T.open(window.BASE);
+    const tabs = [...document.querySelectorAll('#area [role=tab]')].map((b) => b.textContent);
+    const box = T.sec('convert').querySelector('input[type=checkbox]');
+    box.click();
+    await T.wait(10);
+    QbApp.setArea('qa');
+    await T.until(() => QbQaUi.state().loaded);
+    const stepsHidden = document.getElementById('steps').hidden && !T.sec('convert') && !!T.sec('qa-import');
+    T.btn('資料', T.sec('folder') && document.getElementById('area')).click();
+    await T.wait(10);
+    const kept = T.S().showAll.convert && T.sec('convert').querySelector('input[type=checkbox]').checked && !document.getElementById('steps').hidden;
+    T.S().busy = true;
+    QbApp.render();
+    const tab = T.btn('Q&A', document.getElementById('area'));
+    const enabled = !tab.disabled;
+    tab.click();
+    const moved = T.S().area === 'qa';
+    T.S().busy = false;
+    QbApp.setArea('files');
+    return { ok: tabs.join() === '資料,Q&A' && stepsHidden && kept && enabled && moved, tabs, stepsHidden, kept, enabled, moved };
+  });
+  await open();
+  await run('Q&A: 管理フォルダが無い案件では案内だけが出る', async () => {
+    await T.open({ '01/a.txt': 'x' });
+    QbApp.setArea('qa');
+    await T.wait(20);
+    return { ok: !!T.sec('qa-none') && T.sec('qa-none').textContent.includes('管理フォルダがありません') && !T.sec('qa-import') };
+  });
+  await open();
+  await run('Q&A: 指示文をコピー → 貼って下見 → 取り込むと qa.json ができ、種類別に件数と内訳が出る', async () => {
+    await T.qaOpen();
+    T.btn('指示文をコピー').click();
+    await T.wait(10);
+    const prompt = window.CLIP || '';
+    T.setText('qa-paste', QAFX.reply);
+    T.btn('下見', T.sec('qa-import')).click();
+    await T.wait(10);
+    const rows = T.sec('qa-import').querySelectorAll('.qa-plan tbody tr').length;
+    const noFile = !FAKE.get(T.qaDir + '/qa.json');
+    T.btnStart('取り込む', T.sec('qa-import')).click();
+    await T.qaIdle();
+    const j = await T.qaJson();
+    const kinds = [...document.querySelectorAll('#qa-list .qa-kind-name')].map((e) => e.textContent);
+    const head = [...document.querySelectorAll('#qa-list .qa-kind > summary')].find((s) => s.textContent.includes('提供データの理解')).textContent;
+    return {
+      ok: prompt.includes('## 新規') && prompt.includes('回答が怪しい') && rows === 4 && noFile && j.items.length === 4 && j.version === 3 &&
+        kinds.join() === '提供データの理解,要件・仕様,運用・移行,進め方・体制' && head.includes('1 件') && head.includes('要確認 1') &&
+        T.toasts().some((t) => t.includes('追加 4 件')) && T.cardIds().length === 4 && !!T.card('Q-001').querySelector('.qa-answer table'),
+      rows, kinds, head, n: j.items.length
+    };
+  });
+  await run('Q&A: 状態・関係する ID・検索で絞り込め、0 件なら文言が出る', async () => {
+    T.btnStart('要確認', T.sec('qa-filter')).click();
+    await T.wait(10);
+    const a = T.cardIds().join();
+    T.btn('すべて ' + 4, T.sec('qa-filter')).click();
+    await T.wait(10);
+    T.btn('DEC-003', T.card('Q-002')).click();
+    await T.wait(10);
+    const b = T.cardIds().join() + '|' + document.getElementById('qa-ref').value;
+    T.btn('絞り込みを外す').click();
+    await T.wait(10);
+    T.setText('qa-search', 'ﾊﾞｯﾁ 再実行');
+    await T.wait(10);
+    const c = T.cardIds().join();
+    const focused = document.activeElement && document.activeElement.id === 'qa-search';
+    T.setText('qa-search', '無い語のならび');
+    await T.wait(10);
+    const none = T.sec('qa-list').textContent.includes('当てはまる Q&A はありません');
+    T.setText('qa-search', '');
+    await T.wait(10);
+    return { ok: a === 'Q-002' && b === 'Q-002|DEC-003' && c === 'Q-003' && focused && none, a, b, c, focused };
+  });
+  await run('Q&A: 手で直した状態は聞き直しの返答でも残り、回答は更新されて前の版に入る', async () => {
+    await T.qaEdit('Q-002', { status: '回答が怪しい', note: '担当者に確認中' });
+    await T.qaImport(QAFX.reask);
+    const j = await T.qaJson();
+    const it = j.items.find((x) => x.id === 'Q-002');
+    const prevShown = T.card('Q-002').textContent.includes('前の版 1 件');
+    return { ok: it.status === '回答が怪しい' && it.edited.status === true && it.note === '担当者に確認中' && it.answer.includes('10 桁に統一') && it.prevAnswers.length === 1 && prevShown, it };
+  });
+  await run('Q&A: 下見の後に Q&A が変わると、取り込むで下見を捨ててやり直させる', async () => {
+    T.setText('qa-paste', T.block('新しい質問'));
+    T.btn('下見', T.sec('qa-import')).click();
+    await T.wait(10);
+    await T.qaEdit('Q-001', { note: 'メモ' });
+    T.clearToasts();
+    T.btnStart('取り込む', T.sec('qa-import')).click();
+    await T.wait(10);
+    return { ok: T.toasts().some((t) => t.includes('下見をやり直してください')) && !T.QS().plan && (await T.qaJson()).items.length === 4 };
+  });
+  await run('Q&A: 1MB を超える文は読まずに文言が出る', async () => {
+    T.clearToasts();
+    T.setText('qa-paste', 'x'.repeat(1000001));
+    T.btn('下見', T.sec('qa-import')).click();
+    await T.wait(10);
+    const ok = T.toasts().some((t) => t.includes('貼った文が大きすぎます（1MB まで）')) && !T.QS().plan;
+    T.setText('qa-paste', '');
+    return { ok };
+  });
+  await run('Q&A: 言い換えをまとめると一覧から外れ、「まとめを外す」で戻る', async () => {
+    await T.qaImport(T.block('帳票の締めの日付は？', { kind: '要件・仕様', status: '要確認' }) + T.block('顧客コードは何桁？', { kind: '提供データの理解' }));
+    T.btn('まとめの依頼文をコピー').click();
+    await T.wait(10);
+    const req = window.CLIP || '';
+    T.setText('qa-merge-paste', QAFX.merge);
+    T.btn('下見', T.sec('qa-tools')).click();
+    await T.wait(10);
+    const boxes = [...T.sec('qa-tools').querySelectorAll('.qa-groups > li > label input')];
+    const ng = boxes[1].disabled;
+    boxes[0].click();
+    await T.wait(10);
+    T.btnStart('まとめる（1 組）', T.sec('qa-tools')).click();
+    await T.qaIdle();
+    const merged = !T.cardIds().includes('Q-005') && T.card('Q-001').textContent.includes('言い換え 1 件') && (await T.qaJson()).items.find((x) => x.id === 'Q-005').mergedInto === 'Q-001';
+    const d = T.card('Q-001').querySelector('details[data-key="al:Q-001"]');
+    d.open = true;
+    await T.wait(10);
+    T.btn('まとめを外す', T.card('Q-001')).click();
+    await T.qaIdle();
+    const back = T.cardIds().includes('Q-005') && (await T.qaJson()).items.find((x) => x.id === 'Q-005').mergedInto === '';
+    return { ok: req.includes('Q-006 [提供データの理解] 顧客コードは何桁？') && ng && merged && back, ng, merged, back };
+  });
+  await run('Q&A: 人に聞くことの一覧と件数・コピー', async () => {
+    const sum = T.sec('qa-tools').querySelector('details[data-key="ask"] > summary').textContent;
+    window.CLIP = null;
+    T.btn('人に聞くことをコピー').click();
+    await T.wait(10);
+    return { ok: sum.startsWith('人に聞くこと 2 件') && (window.CLIP || '').startsWith('人に聞くこと（2 件）') && window.CLIP.includes('- Q-005 帳票の締めの日付は？') && window.CLIP.includes('- Q-003 夜間バッチ'), sum, clip: window.CLIP };
+  });
+  await run('Q&A: 聞き直しの文（1 件・カードから）', async () => {
+    window.CLIP = null;
+    T.btnStart('怪しい回答を聞き直す').click();
+    await T.wait(10);
+    const many = window.CLIP || '';
+    T.btn('聞き直しの文をコピー', T.card('Q-004')).click();
+    await T.wait(10);
+    const one = window.CLIP || '';
+    return { ok: many.includes('## Q-002') && many.includes('## Q-004') && one.includes('「## Q-004」のまま') && !one.includes('Q-002'), many, one };
+  });
+  await run('Q&A: 削除は画面の中で確かめてから消える', async () => {
+    T.btn('削除', T.card('Q-006')).click();
+    await T.wait(10);
+    const asked = !!T.card('Q-006').querySelector('.qa-confirm') && !!T.card('Q-006');
+    T.btn('消す', T.card('Q-006')).click();
+    await T.qaIdle();
+    return { ok: asked && !T.card('Q-006') && !(await T.qaJson()).items.some((x) => x.id === 'Q-006') };
+  });
+  await run('Q&A: Q&A 集を qa\\Q&A集_YYYYMMDD.md に書き、もう一度で同じファイルを上書きする', async () => {
+    T.btn('Q&A 集を書き出す').click();
+    await T.qaIdle();
+    const names1 = FAKE.names(T.qaDir).filter((n) => n.startsWith('Q&A集_'));
+    const t1 = await FAKE.text(T.qaDir + '/' + names1[0]);
+    await T.qaEdit('Q-001', { note: '書き出しの後に直した' });
+    T.btn('Q&A 集を書き出す').click();
+    await T.qaIdle();
+    const names2 = FAKE.names(T.qaDir).filter((n) => n.startsWith('Q&A集_'));
+    const t2 = await FAKE.text(T.qaDir + '/' + names2[0]);
+    return { ok: names1.length === 1 && /^Q&A集_\d{8}\.md$/.test(names1[0]) && names2.join() === names1.join() && t1.startsWith('# Q&A 集') && !t1.includes('書き出しの後に直した') && t2.includes('書き出しの後に直した') && t2.includes('## 要件・仕様'), names1, names2 };
+  });
+  await run('Q&A: 控えは最初の書き換えで 1 本、10 分以内の次では増えない', async () => {
+    const n = FAKE.names(T.qaDir + '/history').length;
+    await T.qaEdit('Q-001', { note: 'もう一度' });
+    const n2 = FAKE.names(T.qaDir + '/history').length;
+    return { ok: n === 1 && n2 === 1 && /^qa_\d{8}-\d{6}\.json$/.test(FAKE.names(T.qaDir + '/history')[0]), n, n2 };
+  });
+  await run('Q&A: Q&A の操作で sources\\ と _index.json は変わらない', async () => {
+    return { ok: FAKE.names('00_管理/notebooklm/sources').length === 0 && !FAKE.get('00_管理/notebooklm/_index.json') && FAKE.names('00_管理/notebooklm').join() === 'qa' };
+  });
+  await open();
+  await run('Q&A: 控えが 31 本あると 30 本に減り、qa_ の形でないものは消えない', async () => {
+    const spec = { '00_管理/notebooklm/qa/qa.json': JSON.stringify({ app: 'qa-box', kind: 'qa', version: 3, lastId: 0, items: [] }), '00_管理/notebooklm/qa/history/メモ.json': '{}' };
+    for (let i = 0; i < 31; i++) spec['00_管理/notebooklm/qa/history/qa_20261201-0000' + String(i).padStart(2, '0') + '.json'] = '{}';
+    await T.qaOpen(spec);
+    await T.qaImport(T.block('控えの確かめ'));
+    const names = FAKE.names(T.qaDir + '/history');
+    const qa = names.filter((n) => n.startsWith('qa_'));
+    return { ok: qa.length === 30 && names.includes('メモ.json') && !qa.includes('qa_20261201-000000.json') && !qa.includes('qa_20261201-000001.json'), n: qa.length };
+  });
+  await run('Q&A: 外から書き換えると保存が止まり、変更のボタンが押せず、コピーはできる', async () => {
+    FAKE.set(T.qaDir + '/qa.json', JSON.stringify({ app: 'qa-box', kind: 'qa', version: 3, lastId: 0, items: [] }));
+    const before = await FAKE.text(T.qaDir + '/qa.json');
+    T.clearToasts();
+    await T.qaEdit('Q-001', { note: '外の後' });
+    const banner = T.sec('qa-status') && T.sec('qa-status').textContent;
+    const after = await FAKE.text(T.qaDir + '/qa.json');
+    window.CLIP = null;
+    T.btn('指示文をコピー').click();
+    await T.wait(10);
+    return {
+      ok: !!banner && banner.includes('qa.json がほかで書き換えられています') && banner.includes('保存できていない変更があります') && after === before &&
+        T.btn('直す', T.card('Q-001')).disabled && T.btn('下見', T.sec('qa-import')).disabled && T.btn('Q&A 集を書き出す').disabled && !!window.CLIP,
+      banner
+    };
+  });
+  await run('Q&A: 開き直すと最後に保存した状態に戻る・外から消されても止まる', async () => {
+    T.btn('開き直す').click();
+    await T.until(() => T.QS().loaded);
+    const reset = T.cardIds().length === 0 && !T.QS().blocked;
+    await T.qaImport(T.block('消される前'));
+    FAKE.get(T.qaDir).map.delete('qa.json');
+    await T.qaEdit('Q-001', { note: '消された後' });
+    return { ok: reset && T.QS().blocked.includes('ほかで書き換えられています') && !FAKE.get(T.qaDir + '/qa.json'), blocked: T.QS().blocked };
+  });
+  for (const [label, setup, name] of [
+    ['qa.json に書けない', () => { FAKE.failWrite = (n) => n === 'qa.json'; }, 'qa.json を書けません'],
+    ['控えに書けない', () => { FAKE.failWrite = (n) => n.startsWith('qa_'); }, '控えを書けません']
+  ]) {
+    await open();
+    await run('Q&A: ' + label + 'と止まり、qa.json は前のまま', `async () => {
+      await T.qaOpen({ '00_管理/notebooklm/qa/qa.json': JSON.stringify({ app: 'qa-box', kind: 'qa', version: 3, lastId: 0, items: [] }) });
+      const before = await FAKE.text(T.qaDir + '/qa.json');
+      (${setup})();
+      await T.qaImport(T.block('書けない'));
+      FAKE.failWrite = null;
+      const after = await FAKE.text(T.qaDir + '/qa.json');
+      return { ok: T.QS().blocked.startsWith(${JSON.stringify(name)}) && after === before && T.btn('直す', T.card('Q-001')).disabled, blocked: T.QS().blocked };
+    }`);
+  }
+  await open();
+  await run('Q&A: qa フォルダを作れないと止まる', async () => {
+    await T.qaOpen();
+    FAKE.failMkdir = (n) => n === 'qa';
+    await T.qaImport(T.block('作れない'));
+    FAKE.failMkdir = null;
+    return { ok: T.QS().blocked.startsWith('qa フォルダを作れません') && !FAKE.get(T.qaDir), blocked: T.QS().blocked };
+  });
+  for (const [label, body, msg] of [
+    ['壊れた JSON', '"{壊れた"', 'JSON として読めません'],
+    ['新しい版', 'JSON.stringify({ app: "qa-box", kind: "qa", version: 4, items: [] })', '新しい版のファイルです（version 4）'],
+    ['20MB 超え', 'new Uint8Array(20 * 1024 * 1024 + 1)', 'qa.json が大きすぎます（20MB まで）']
+  ]) {
+    await open();
+    await run('Q&A: ' + label + 'の qa.json では止まり、qa.json に触らない', `async () => {
+      await T.qaOpen({ '00_管理/notebooklm/qa/qa.json': ${body} });
+      const f = FAKE.get(T.qaDir + '/qa.json'), m = f.mtime, size = f.data.length;
+      const sec = T.sec('qa-error');
+      return { ok: !!sec && sec.textContent.includes(${JSON.stringify(msg)}) && sec.textContent.includes('history') && !T.sec('qa-import') && f.mtime === m && f.data.length === size, text: sec && sec.textContent };
+    }`);
+  }
+  await open();
+  await run('Q&A: 語の一覧に無い状態は直して知らせ、読んだだけでは qa.json を書かない', async () => {
+    const j = { app: 'qa-box', kind: 'qa', version: 3, lastId: 1, items: [{ id: 'Q-001', kind: '設計', status: 'たぶん', question: 'q', answer: 'a' }] };
+    await T.qaOpen({ '00_管理/notebooklm/qa/qa.json': JSON.stringify(j) });
+    const f = FAKE.get(T.qaDir + '/qa.json'), m = f.mtime;
+    await T.wait(50);
+    const s = T.sec('qa-status') && T.sec('qa-status').textContent;
+    return { ok: !!s && s.includes('読み込みで直したところ: 2 件') && f.mtime === m && T.card('Q-001').textContent.includes('要確認'), s };
+  });
+
   if (SHOT_DIR) {
     // 撮るときだけ: 途中（変換済み・未記録あり）と、全部済んだ画面
     await open();
@@ -456,6 +777,29 @@ try {
     await shot('3-converted');
     await send('Runtime.evaluate', { expression: `(async () => { await T.click(T.btnStart('表示中をまとめて入れたにする')); for (const r of T.S().view.convert) { const b = T.rowBtn(r.rel, '入れた'); if (b && !b.disabled) await T.click(b); } T.clearToasts(); window.scrollTo(0, 0); })()`, awaitPromise: true });
     await shot('4-alldone');
+    // Q&A: 取り込んで、まとめを 1 つ・手で直したものを 1 つ
+    await open();
+    await send('Runtime.evaluate', { expression: `(async () => {
+      await T.qaOpen();
+      await T.qaImport(QAFX.reply);
+      await T.qaImport(T.block('帳票の締めの日付は？', { kind: '要件・仕様', status: '要確認' }));
+      QbQaUi.state().open['import'] = false;
+      T.setText('qa-merge-paste', '代表: Q-001 / まとめる: Q-005');
+      T.btn('下見', T.sec('qa-tools')).click();
+      await T.wait(10);
+      T.sec('qa-tools').querySelector('.qa-groups input').click();
+      await T.wait(10);
+      T.btnStart('まとめる', T.sec('qa-tools')).click();
+      await T.qaIdle();
+      await T.qaEdit('Q-002', { note: '担当者に確認中' });
+      await T.qaImport(QAFX.reask);
+      QbQaUi.state().open['al:Q-001'] = true;
+      QbQaUi.state().open['prev:Q-002'] = true;
+      QbApp.render();
+      T.clearToasts();
+      window.scrollTo(0, 0);
+    })()`, awaitPromise: true });
+    await shot('5-qa');
   }
 } finally {
   const ok = errors.length === 0;

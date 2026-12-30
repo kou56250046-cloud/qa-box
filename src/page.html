@@ -14,10 +14,43 @@
   <div class="top-in">
     <div class="brand"><span class="logo" aria-hidden="true"></span><h1>qa-box <small>NotebookLM に入れる資料</small></h1></div>
     <div id="case" class="case"></div>
+    <nav id="area" class="area" hidden></nav>
   </div>
   <nav id="steps" class="steps" aria-label="進み具合"></nav>
 </header>
 <main id="main"></main>
+<!-- 「使い方と印の意味」に差し込む全体の流れの図（app.js の helpSection が複製して使う。配布ページの guide.html の 1 と同じ図） -->
+<template id="help-flow">
+<div class="flow-legend">
+  <div class="legend-item"><span class="legend-box lg-manual"></span>人の対応（自分）</div>
+  <div class="legend-item"><span class="legend-box lg-auto"></span>自動処理（qa-box）</div>
+  <div class="legend-item"><span class="legend-box lg-ext"></span>外部（NotebookLM）</div>
+</div>
+<figure class="fd">
+<svg viewBox="0 0 1204 368" role="img" aria-labelledby="t-help-flow">
+  <title id="t-help-flow">自分が案件フォルダを選ぶと、qa-box が探して変換する。自分が NotebookLM に入れて「入れた」を押すと、qa-box が記録する。資料が更新されたら探し直す。</title>
+  <defs><marker id="ah-help" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="fd-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <g class="fd-group"><rect x="16" y="16" width="1172" height="92" rx="10"/><text x="28" y="56">NotebookLM</text><text x="28" y="74">（外部）</text></g>
+  <g class="fd-group"><rect x="16" y="124" width="1172" height="92" rx="10"/><text x="28" y="174">自分</text></g>
+  <g class="fd-group"><rect x="16" y="232" width="1172" height="120" rx="10"/><text x="28" y="280">qa-box</text><text x="28" y="298">（自動）</text></g>
+  <path class="fd-edge" d="M200,204 V224 H420 V240" marker-end="url(#ah-help)"/>
+  <path class="fd-edge" d="M512,276 H548" marker-end="url(#ah-help)"/>
+  <path class="fd-edge" d="M640,240 V224 H860 V204" marker-end="url(#ah-help)"/>
+  <path class="fd-edge" d="M860,132 V100" marker-end="url(#ah-help)"/>
+  <path class="fd-edge" d="M952,168 H988" marker-end="url(#ah-help)"/>
+  <path class="fd-edge" d="M1080,204 V240" marker-end="url(#ah-help)"/>
+  <path class="fd-edge" d="M1080,312 V336 H420 V312" marker-end="url(#ah-help)"/>
+  <g class="fd-label"><rect x="626" y="326" width="244" height="20"/><text x="748" y="341" text-anchor="middle">資料が更新されたら「探し直す」（自分）</text></g>
+  <g class="fd-manual"><rect x="108" y="132" width="184" height="72" rx="6"/><text x="200" y="162" text-anchor="middle">① フォルダを選ぶ<tspan x="200" dy="1.35em">（自分）読み書きを許可</tspan></text></g>
+  <g class="fd-auto"><rect x="328" y="240" width="184" height="72" rx="6"/><text x="420" y="270" text-anchor="middle">② 探す（自動）<tspan x="420" dy="1.35em">振り分けて印を付ける</tspan></text></g>
+  <g class="fd-auto"><rect x="548" y="240" width="184" height="72" rx="6"/><text x="640" y="270" text-anchor="middle">③ 変換（自動）<tspan x="640" dy="1.35em">xlsx・html → md</tspan></text></g>
+  <g class="fd-manual"><rect x="768" y="132" width="184" height="72" rx="6"/><text x="860" y="162" text-anchor="middle">④ NotebookLM に入れる<tspan x="860" dy="1.35em">（自分）md と pdf など</tspan></text></g>
+  <g class="fd-ext"><rect x="768" y="28" width="184" height="72" rx="6"/><text x="860" y="58" text-anchor="middle">NotebookLM のソース<tspan x="860" dy="1.35em">（今回の対象外）</tspan></text></g>
+  <g class="fd-manual"><rect x="988" y="132" width="184" height="72" rx="6"/><text x="1080" y="162" text-anchor="middle">⑤「入れた」を押す<tspan x="1080" dy="1.35em">（自分）行ごと・まとめて</tspan></text></g>
+  <g class="fd-auto"><rect x="988" y="240" width="184" height="72" rx="6"/><text x="1080" y="270" text-anchor="middle">⑥ 記録（自動）<tspan x="1080" dy="1.35em">_index.json に書く</tspan></text></g>
+</svg>
+</figure>
+</template>
 <div id="toast" class="toast-box"></div>
 <div id="live" class="sr-only" role="status" aria-live="polite"></div>
 <script>

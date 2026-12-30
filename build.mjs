@@ -12,7 +12,7 @@ export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const JS_MARK = '/*__JS__*/';
 const CSS_MARK = '/*__CSS__*/';
 // 読み込み順。app.js は最後
-export const JS_FILES = ['vendor/xlsx.js', 'js/util.js', 'js/scan.js', 'js/xlsx2md.js', 'js/html2md.js', 'js/sources.js', 'js/store.js', 'js/app.js'];
+export const JS_FILES = ['vendor/xlsx.js', 'js/util.js', 'js/scan.js', 'js/xlsx2md.js', 'js/html2md.js', 'js/sources.js', 'js/store.js', 'js/md.js', 'js/qaparse.js', 'js/qa.js', 'js/ui-qa.js', 'js/app.js'];
 // 要件（requirements.md の制約）の CSP。page.html の meta と同じでなければ止める
 export const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; font-src 'none'; form-action 'none'";
 
@@ -76,33 +76,37 @@ export function build(out, opts) {
 // 入口ページ（GitHub Pages）の CSP。JS を持たない
 export const LANDING_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'";
 
-/** 入口ページを検査する。だめなら理由を投げる */
-export function checkLanding(html) {
+/** JS を持たない配布用のページ（入口・ガイド）を検査する。だめなら理由を投げる。name は知らせに使う名前 */
+export function checkLanding(html, name) {
+  name = name || 'landing.html';
   const m = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/);
-  if (!m || m[1] !== LANDING_CSP) throw new Error('landing.html の CSP が要件と違います');
-  if (/<script\b/i.test(html)) throw new Error('landing.html に script があります');
-  if (/<(iframe|object|embed|form|link)\b/i.test(html)) throw new Error('landing.html に外を読み込む要素があります');
-  if (/(https?:)?\/\/[\w.-]/i.test(html.replace(/<!--[\s\S]*?-->/g, ''))) throw new Error('landing.html に外の URL があります');
-  if (/\bon[a-z]+\s*=/i.test(html)) throw new Error('landing.html にイベントの属性があります');
+  if (!m || m[1] !== LANDING_CSP) throw new Error(`${name} の CSP が要件と違います`);
+  if (/<script\b/i.test(html)) throw new Error(`${name} に script があります`);
+  if (/<(iframe|object|embed|form|link)\b/i.test(html)) throw new Error(`${name} に外を読み込む要素があります`);
+  if (/(https?:)?\/\/[\w.-]/i.test(html.replace(/<!--[\s\S]*?-->/g, ''))) throw new Error(`${name} に外の URL があります`);
+  if (/\bon[a-z]+\s*=/i.test(html)) throw new Error(`${name} にイベントの属性があります`);
 }
 
 /**
- * GitHub Pages 用に dir へ index.html（入口）と qa-box.html（ツール本体）を書く
- * @returns {{ tool: string, landing: string }}
+ * GitHub Pages 用に dir へ index.html（入口）・guide.html（使い方と仕組み）・qa-box.html（ツール本体）を書く
+ * @returns {{ tool: string, landing: string, guide: string }}
  */
 export function buildPages(dir) {
   const landing = fs.readFileSync(path.join(ROOT, 'src', 'landing.html'), 'utf8');
-  checkLanding(landing);
+  checkLanding(landing, 'landing.html');
+  const guide = fs.readFileSync(path.join(ROOT, 'src', 'guide.html'), 'utf8');
+  checkLanding(guide, 'guide.html');
   const tool = build(path.join(dir, 'qa-box.html'));
   fs.writeFileSync(path.join(dir, 'index.html'), landing, 'utf8');
-  return { tool, landing };
+  fs.writeFileSync(path.join(dir, 'guide.html'), guide, 'utf8');
+  return { tool, landing, guide };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--pages')) {
     const dir = path.join(ROOT, 'docs');
     const r = buildPages(dir);
-    console.log(`docs/qa-box.html（${Math.round(Buffer.byteLength(r.tool) / 1024)} KB）と docs/index.html（入口）を作りました`);
+    console.log(`docs/qa-box.html（${Math.round(Buffer.byteLength(r.tool) / 1024)} KB）と docs/index.html（入口）・docs/guide.html（使い方と仕組み）を作りました`);
   } else {
     const i = process.argv.indexOf('--out');
     const out = path.resolve(i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : path.join(ROOT, 'index.html'));

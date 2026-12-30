@@ -120,10 +120,15 @@
     try { await w.write(data); } catch (e) { try { await w.abort(); } catch (e2) { /* 閉じられない */ } throw e; }
     await w.close();
   }
+  /** ファイルを消す（Q&A の古い控えだけに使う。仕様 ③ AC-14） */
+  async function removeFile(dir, name) {
+    await dir.removeEntry(name);
+  }
 
   var api = {
     supported: supported, remembered: remembered, remember: remember, pickDir: pickDir, ensurePerm: ensurePerm,
-    subDir: subDir, dirNames: dirNames, fileNames: fileNames, walk: walk, readFile: readFile, readHead: readHead, writeFile: writeFile
+    subDir: subDir, dirNames: dirNames, fileNames: fileNames, walk: walk, readFile: readFile, readHead: readHead, writeFile: writeFile,
+    removeFile: removeFile
   };
   g.QbStore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

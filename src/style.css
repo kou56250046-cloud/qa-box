@@ -230,3 +230,131 @@ details[open] > summary { margin-bottom: 8px; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .top { background: var(--card); }
 }
+
+/* ---------- 使い方の全体の流れの図（page.html の template）。flow-diagram（SVG 方式）の色と部品 ---------- */
+:root {
+  --fd-auto-fill: #e3f2fd;   --fd-auto-stroke: #1565c0;
+  --fd-manual-fill: #fff3e0; --fd-manual-stroke: #e65100;
+  --fd-ext-fill: #f5f5f5;    --fd-ext-stroke: #999999;
+  --fd-text: #1f2328; --fd-line: #4a4f57; --fd-label-bg: #ffffff;
+  --fd-group-fill: #fafafa;  --fd-group-stroke: #b0b4ba; --fd-group-text: #4a4f57;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fd-auto-fill: #12304a;   --fd-auto-stroke: #64b5f6;
+    --fd-manual-fill: #3d2614; --fd-manual-stroke: #ffa25c;
+    --fd-ext-fill: #2a2c30;    --fd-ext-stroke: #8d939b;
+    --fd-text: #e8eaed; --fd-line: #b6bcc4; --fd-label-bg: #171A21;
+    --fd-group-fill: #1b1e25;  --fd-group-stroke: #5a6068; --fd-group-text: #b6bcc4;
+  }
+}
+.help-flow { margin: 4px 0 12px; }
+.help-flow .fd { margin: 0; overflow-x: auto; }
+.help-flow .fd svg { display: block; width: 100%; min-width: 720px; height: auto; }
+.fd text { fill: var(--fd-text); font-size: 13px; font-family: inherit; }
+.fd .fd-auto rect   { fill: var(--fd-auto-fill);   stroke: var(--fd-auto-stroke);   stroke-width: 2; }
+.fd .fd-manual rect { fill: var(--fd-manual-fill); stroke: var(--fd-manual-stroke); stroke-width: 2; }
+.fd .fd-ext rect    { fill: var(--fd-ext-fill);    stroke: var(--fd-ext-stroke);    stroke-width: 1; stroke-dasharray: 5 5; }
+.fd .fd-edge { fill: none; stroke: var(--fd-line); stroke-width: 1.6; }
+.fd .fd-arrowhead { fill: var(--fd-line); }
+.fd .fd-label rect { fill: var(--fd-label-bg); }
+.fd .fd-label text { font-size: 12px; }
+.fd .fd-group > rect { fill: var(--fd-group-fill); stroke: var(--fd-group-stroke); stroke-width: 1.2; }
+.fd .fd-group > text { fill: var(--fd-group-text); font-size: 12px; font-weight: 600; }
+.flow-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 8px; font-size: 13px; }
+.legend-item { display: flex; align-items: center; gap: 6px; }
+.legend-box { width: 22px; height: 14px; border-radius: 3px; border: 2px solid; }
+.lg-auto   { background: var(--fd-auto-fill);   border-color: var(--fd-auto-stroke); }
+.lg-manual { background: var(--fd-manual-fill); border-color: var(--fd-manual-stroke); }
+.lg-ext    { background: var(--fd-ext-fill);    border-color: var(--fd-ext-stroke); border-style: dashed; border-width: 1px; }
+
+/* ---------- Q&A の画面（js/ui-qa.js。仕様 ③） ---------- */
+.area[hidden] { display: none; }
+.area-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--sunk); border: 1px solid var(--line); }
+.area-tab { border: 0; background: transparent; padding: 5px 18px; font-weight: 600; color: var(--label); border-radius: 8px; }
+.area-tab.on { background: var(--card); color: var(--accent); box-shadow: var(--shadow); }
+.steps[hidden] { display: none; }
+#qa-import textarea, #qa-tools textarea, .qa-edit textarea, .qa-edit input, .qa-edit select, .qa-inputs input {
+  font: inherit; font-size: 14px; color: var(--text); background: var(--card); border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 10px; }
+#qa-import textarea, #qa-tools textarea { width: 100%; margin: 8px 0; font-family: var(--mono); font-size: 13px; resize: vertical; }
+textarea:disabled { background: var(--sunk); color: var(--faint); }
+.qa-steps { margin: 4px 0 10px; padding-left: 1.4em; color: var(--label); }
+.qa-plan { margin-top: 10px; max-height: 50vh; }
+.qa-plan td.qa-q { min-width: 220px; }
+.qa-act { display: inline-block; font-size: 12.5px; font-weight: 600; }
+.qa-act.a-new { color: var(--new); }
+.qa-act.a-update { color: var(--upd); }
+.qa-act.a-same, .qa-act.a-dup { color: var(--faint); }
+.qa-asnew { display: block; color: var(--label); margin-top: 4px; white-space: nowrap; }
+.qa-warn { margin: 0; padding-left: 1.2em; color: var(--upd); }
+.qa-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.qa-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card); min-width: 0; }
+.qa-box h3 { font-size: 14.5px; margin: 0 0 6px; }
+.qa-parts { background: var(--accent-bg); border-radius: 10px; padding: 8px 12px; margin: 8px 0 12px; }
+.qa-pre { white-space: pre-wrap; word-break: break-word; font-family: var(--font); font-size: 13px; background: var(--sunk); border-radius: 8px; padding: 8px 10px; margin: 6px 0; max-height: 40vh; overflow: auto; }
+.qa-groups { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.qa-groups > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.qa-groups > li.is-ng { background: var(--sunk); }
+.qa-groups ul { margin: 4px 0 0; padding-left: 1.6em; font-size: 13.5px; }
+.qa-chips { gap: 6px; }
+.qa-chip { border-radius: 999px; }
+.qa-chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.qa-inputs { margin-top: 10px; }
+.qa-inputs input { flex: 1 1 220px; min-width: 0; }
+#qa-ref { flex: 0 1 200px; }
+.qa-kind { border-top: 1px solid var(--line); padding: 10px 0 4px; }
+.qa-kind:first-of-type { border-top: 0; }
+.qa-kind > summary { flex-wrap: wrap; gap: 8px 10px; }
+.qa-kind-name { font-size: 16px; }
+.qa-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--card); min-width: 0; }
+.qa-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.qa-id { font-family: var(--mono); font-weight: 700; color: var(--label); }
+.qa-question { font-weight: 700; white-space: pre-wrap; word-break: break-word; margin: 6px 0; }
+.qa-answer { border-left: 3px solid var(--line-2); padding-left: 12px; margin: 6px 0; min-width: 0; }
+.qa-meta { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; color: var(--label); word-break: break-word; }
+.qa-k { display: inline-block; min-width: 4.5em; font-weight: 600; color: var(--faint); margin-right: 6px; }
+.qa-ref { margin-right: 8px; font-family: var(--mono); }
+.qa-note { color: var(--text); }
+.qa-fold { margin: 6px 0 0; font-size: 13.5px; }
+.qa-fold > summary { font-weight: 600; color: var(--label); }
+.qa-alias, .qa-prev { border-top: 1px dashed var(--line); padding: 8px 0 4px; }
+.qa-diff { margin: 4px 0; padding: 8px 10px; background: var(--sunk); border-radius: 8px; font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; }
+.qa-diff .d-add { color: var(--ok); background: var(--ok-bg); }
+.qa-diff .d-del { color: var(--ng); background: var(--ng-bg); text-decoration: line-through; }
+.qa-hist { margin: 4px 0; padding-left: 1.2em; color: var(--label); }
+.qa-ops { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.qa-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--ng-bg); color: var(--ng); }
+button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); color: #fff; font-weight: 600; }
+.qa-edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 8px 0; }
+.qa-field { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--label); min-width: 0; }
+.qa-field.wide, .qa-edit > .row { grid-column: 1 / -1; }
+.qa-field textarea { font-family: var(--mono); font-size: 13px; resize: vertical; }
+/* 状態の印。色だけで分けず、文字を必ず出す */
+.qa-mark.s-ok { background: var(--ok-bg); color: var(--ok); }
+.qa-mark.s-ok::before { content: '✓'; }
+.qa-mark.s-ask { background: var(--upd-bg); color: var(--upd); }
+.qa-mark.s-ask::before { content: '?'; font-weight: 800; }
+.qa-mark.s-doubt { background: var(--ng-bg); color: var(--ng); }
+.qa-mark.s-doubt::before { content: '!'; font-weight: 800; }
+.qa-mark.s-none { background: var(--mute-bg); color: var(--mute); }
+.qa-mark.s-none::before { content: '∅'; }
+/* 回答の Markdown（js/md.js） */
+.md { font-size: 14.5px; min-width: 0; }
+.md p { margin: 4px 0; }
+.md h2, .md h3, .md h4, .md h5, .md h6, .md h7 { font-size: 14.5px; margin: 10px 0 4px; }
+.md ul, .md ol { margin: 4px 0; padding-left: 1.5em; }
+.md li.task { list-style: none; margin-left: -1.2em; }
+.md .cb { margin-right: 4px; }
+.md blockquote { margin: 6px 0; padding: 4px 12px; border-left: 3px solid var(--line-2); color: var(--label); }
+.md pre { background: var(--sunk); border-radius: 8px; padding: 8px 10px; overflow: auto; font-size: 13px; }
+.md pre code { border: 0; background: transparent; padding: 0; word-break: normal; }
+.md hr { border: 0; border-top: 1px solid var(--line); }
+.md .tablewrap { overflow-x: auto; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; }
+.md table { font-size: 13.5px; width: auto; min-width: 100%; }
+.md th { position: static; }
+@media (max-width: 640px) {
+  .qa-grid, .qa-edit { grid-template-columns: 1fr; }
+  .qa-card { padding: 10px; }
+  .qa-ops button { min-height: 44px; }
+  .area-tab { padding: 6px 14px; }
+}

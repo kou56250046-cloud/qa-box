@@ -27,7 +27,8 @@
     conv: null,          // 変換中の { i, n, name }
     last: null,          // 直近の変換の結果（トーストが消えても出す）
     keep: {},            // 「入れた」を押した行。次に探すか表示を切り替えるまで隠さない
-    pendingFocus: null   // 処理中で戻せなかったフォーカスの行き先
+    pendingFocus: null,  // 処理中で戻せなかったフォーカスの行き先
+    area: 'files'        // 画面: files（資料）／ qa（Q&A。js/ui-qa.js。仕様 ③）
   };
 
   // ---------- 描画の道具 ----------
@@ -143,6 +144,7 @@
     S.dir = dir;
     S.errors = {};
     S.notes = {};
+    if (g.QbQaUi) g.QbQaUi.reset();   // Q&A は開き直したフォルダから読み直す
     await scan();
   }
 
@@ -428,12 +430,15 @@
     return h('div', { class: 'legend', role: 'group', 'aria-label': '印の見本（重ねると意味が出ます）' }, kids);
   }
 
-  /** 入れる対象の md 名をクリップボードへ（NotebookLM のファイル選択で名前を貼れるように） */
-  function copyName(name) {
+  /** 文をクリップボードへ。label はトーストに出す名前（省けば文そのもの） */
+  function copyText(text, label) {
     var cb = g.navigator && g.navigator.clipboard;
-    if (!cb || !cb.writeText) { toast('このブラウザではコピーできません: ' + name, true); return; }
-    cb.writeText(name).then(function () { toast('コピーしました: ' + name); }, function (e) { toast('コピーできません: ' + errText(e), true); });
+    var what = label || text;
+    if (!cb || !cb.writeText) { toast('このブラウザではコピーできません: ' + what, true); return Promise.resolve(false); }
+    return cb.writeText(text).then(function () { toast('コピーしました: ' + what); return true; }, function (e) { toast('コピーできません: ' + errText(e), true); return false; });
   }
+  /** 入れる対象の md 名をクリップボードへ（NotebookLM のファイル選択で名前を貼れるように） */
+  function copyName(name) { copyText(name); }
 
   function showAllBox(kind) {
     return h('label', null, [h('input', { type: 'checkbox', checked: S.showAll[kind], onchange: function (e) { S.showAll[kind] = e.target.checked; S.keep = {}; render(); } }), ' すべて表示']);
@@ -575,12 +580,17 @@
         return [h('dt', null, [mark(labels[k], (titles === CONV_TITLE ? CONV_CLASS : ENTER_CLASS)[k])]), h('dd', { text: titles[k] })];
       })));
     }
+    // 全体の流れの図は page.html の template にある（SVG を JS で組まず、複製して差し込む）
+    var tpl = document.getElementById('help-flow');
+    var figure = tpl && tpl.content ? tpl.content.cloneNode(true) : null;
     // 初回の手順は空の状態のカードが見せるので、ここは閉じておく
     return h('section', { id: 'help' }, [h('details', null, [
       h('summary', { text: '使い方と印の意味' }),
+      figure ? h('div', { class: 'help-flow' }, [figure]) : null,
       h('ol', null, steps.map(function (s) { return h('li', { text: s }); })),
       h('h3', { text: '変換の印' }), meanings(Src.CONV_LABEL, CONV_TITLE, ['new', 'upd', 'nomd', 'ok']),
-      h('h3', { text: '入れた印' }), meanings(Src.ENTER_LABEL, ENTER_TITLE, ['unchecked', 'changed', 'entered', 'none'])
+      h('h3', { text: '入れた印' }), meanings(Src.ENTER_LABEL, ENTER_TITLE, ['unchecked', 'changed', 'entered', 'none']),
+      h('p', { class: 'muted small', text: '詳しい説明（ファイルの振り分け・印の変わり方・押したときに中で起きること）は、配布ページの「詳しい使い方と仕組み」（guide.html）にあります' })
     ])]);
   }
 
@@ -606,6 +616,37 @@
     return !!target;
   }
 
+  // ---------- 画面の切り替え（資料 ／ Q&A） ----------
+
+  /** Q&A の画面（js/ui-qa.js）に渡す道具と状態 */
+  function qaCtx() {
+    return {
+      h: h, toast: toast, errText: errText, copyText: copyText, render: render,
+      admin: S.admin, scanning: S.scanning, dirName: S.dir ? S.dir.name : '',
+      nbDir: function (create) { return nbDir(create); }
+    };
+  }
+  function setArea(a) {
+    if (S.area === a) return;
+    S.area = a;
+    render();
+    window.scrollTo(0, 0);
+  }
+  /** ヘッダーの「資料」「Q&A」。フォルダを開くまでは出さない */
+  function areaTabs() {
+    var nav = document.getElementById('area');
+    if (!nav) return;
+    nav.textContent = '';
+    nav.hidden = !S.dir || !g.QbQaUi;
+    if (nav.hidden) return;
+    var tabs = [['files', '資料'], ['qa', 'Q&A']];
+    nav.appendChild(h('div', { class: 'area-tabs', role: 'tablist', 'aria-label': '画面の切り替え' }, tabs.map(function (t) {
+      var on = S.area === t[0];
+      return h('button', { type: 'button', role: 'tab', class: 'area-tab' + (on ? ' on' : ''), 'aria-selected': on ? 'true' : 'false', 'data-area': t[0], text: t[1],
+        onclick: function () { setArea(t[0]); } });
+    })));
+  }
+
   function render() {
     var main = document.getElementById('main');
     if (!main) return;
@@ -614,9 +655,14 @@
     // 処理中はボタンが押せないのでフォーカスを置けない。終わって描き直すときに置くため控えておく
     var fk = focusKey() || S.pendingFocus;
     S.pendingFocus = null;
+    var qa = S.area === 'qa' && S.dir && g.QbQaUi;
     var parts = [folderSection()];
-    if (S.dir && !S.scanning) parts.push(summarySection(), convertSection(), asisSection(), missingSection());
-    parts.push(helpSection());
+    if (qa) { if (!S.scanning) parts = parts.concat(g.QbQaUi.sections(qaCtx())); }
+    else {
+      if (S.dir && !S.scanning) parts.push(summarySection(), convertSection(), asisSection(), missingSection());
+      parts.push(helpSection());
+    }
+    areaTabs();
     // 開いている details と、表の中のスクロール位置を描き直しで失わない
     var open = {}, scrolled = {};
     main.querySelectorAll('section[id] details').forEach(function (d) { if (d.open) open[d.parentNode.id] = true; });
@@ -624,14 +670,15 @@
     main.textContent = '';
     parts.forEach(function (p) {
       if (!p) return;
-      if (open[p.id]) { var d = p.querySelector('details'); if (d) d.open = true; }
+      // Q&A の節（qa-*）は ui-qa.js が開閉を覚えているので触らない
+      if (open[p.id] && p.id.indexOf('qa-') !== 0) { var d = p.querySelector('details'); if (d) d.open = true; }
       main.appendChild(p);
       var sc = scrolled[p.id] && p.querySelector('.scroll');
       if (sc) sc.scrollTop = scrolled[p.id];
     });
     // ステップは節を描いた後に作る（移る先の節があるかで押せるかが決まる）
     var steps = document.getElementById('steps');
-    if (steps) { steps.textContent = ''; steps.appendChild(stepsBar()); }
+    if (steps) { steps.textContent = ''; steps.hidden = !!qa; if (!qa) steps.appendChild(stepsBar()); }
     // 固定のヘッダーの高さに合わせて、節へ移ったときの頭の位置を決める
     var top = document.querySelector('.top');
     if (top) document.documentElement.style.scrollPaddingTop = (top.offsetHeight + 12) + 'px';
@@ -650,7 +697,7 @@
     }
   }
 
-  g.QbApp = { state: S, render: render, scan: scan, openDir: openDir };
+  g.QbApp = { state: S, render: render, scan: scan, openDir: openDir, setArea: setArea };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
