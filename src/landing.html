@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">
+<title>qa-box — NotebookLM に入れる資料を整える</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #FAFAF9; --card: #FFFFFF; --sunk: #F5F5F4; --line: #E7E5E4; --text: #1C1917; --label: #57534E;
+  --accent: #1E3A8A; --accent-2: #2747A8; --accent-bg: #EEF2FF; --on-accent: #FFFFFF; --ok: #166534; --ok-bg: #DCFCE7;
+  --shadow: 0 1px 2px rgba(28, 25, 23, .05), 0 8px 24px rgba(28, 25, 23, .06);
+  --font: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0F1115; --card: #171A21; --sunk: #1E222B; --line: #2A2F3A; --text: #E7E9EE; --label: #A9AFBC;
+    --accent: #8EA8FF; --accent-2: #A9BDFF; --accent-bg: #1C2540; --on-accent: #0F1115; --ok: #7EDC9F; --ok-bg: #14321F;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .3);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 15.5px; line-height: 1.7; -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 880px; margin: 0 auto; padding: 56px 20px 72px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo { width: 40px; height: 40px; border-radius: 11px; background: linear-gradient(135deg, #1E3A8A, #4F6BD8); position: relative; box-shadow: 0 2px 6px rgba(30, 58, 138, .35); }
+.logo::before, .logo::after { content: ''; position: absolute; left: 10px; right: 10px; height: 4px; border-radius: 2px; background: #fff; }
+.logo::before { top: 13px; }
+.logo::after { top: 23px; right: 16px; }
+h1 { margin: 0; font-size: 28px; letter-spacing: .01em; }
+.lead { font-size: 20px; font-weight: 700; margin: 28px 0 8px; line-height: 1.5; }
+.sub { color: var(--label); margin: 0 0 28px; }
+.btns { display: flex; flex-wrap: wrap; gap: 12px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 24px; border-radius: 10px; font-weight: 700; text-decoration: none; border: 1px solid var(--line); color: var(--text); background: var(--card); box-shadow: var(--shadow); transition: background-color .15s, border-color .15s, transform .15s; }
+.btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-2); border-color: var(--accent-2); }
+.btn:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; box-shadow: 0 0 0 2px #FFD43D; }
+.hint { font-size: 13px; color: var(--label); margin: 10px 0 0; }
+h2 { font-size: 17px; margin: 48px 0 14px; }
+.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.steps li { counter-increment: s; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); font-size: 14px; color: var(--label); }
+.steps b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+.steps b::before { content: counter(s); display: inline-flex; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 12px; align-items: center; justify-content: center; vertical-align: 1px; }
+.notes { list-style: none; padding: 16px 18px; margin: 0; background: var(--sunk); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 6px; font-size: 14px; }
+.notes li::before { content: '✓'; color: var(--ok); font-weight: 700; margin-right: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--card); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
+th, td { padding: 10px 14px; border-bottom: 1px solid var(--line); text-align: left; }
+th { background: var(--sunk); color: var(--label); font-size: 13px; width: 32%; }
+tr:last-child th, tr:last-child td { border-bottom: 0; }
+footer { margin-top: 48px; font-size: 12.5px; color: var(--label); }
+@media (max-width: 640px) {
+  .wrap { padding-top: 32px; }
+  .steps { grid-template-columns: 1fr; }
+  .btn { width: 100%; justify-content: center; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><h1>qa-box</h1></div>
+  <p class="lead">NotebookLM に入れる資料を、案件のフォルダから整える。</p>
+  <p class="sub">NotebookLM が受け付けない Excel（xlsx）と html を md に変換し、そのまま入れられる pdf・pptx などは一覧で案内します。どれを入れたか、入れた後に更新されたかも印で追えます。</p>
+  <div class="btns">
+    <a class="btn primary" href="qa-box.html" download="qa-box.html">⬇ qa-box をダウンロード</a>
+    <a class="btn" href="qa-box.html">ブラウザでそのまま使う →</a>
+  </div>
+  <p class="hint">ダウンロードした qa-box.html はダブルクリックで開けます（インストール不要・1 ファイル）。</p>
+
+  <h2>使い方</h2>
+  <ol class="steps">
+    <li><b>フォルダを選ぶ</b>案件のフォルダ（例: 案件\A案件）を選び、読み書きを許可します。直下に「00_管理」か「管理」のフォルダが要ります。</li>
+    <li><b>変換する</b>「要るものをまとめて変換」で、xlsx・html が 管理\notebooklm\sources\ に md としてできます。</li>
+    <li><b>入れて記録</b>md と pdf などを NotebookLM に入れ、行の「入れた」を押します。更新されると印が変わります。</li>
+  </ol>
+
+  <h2>安心して使えるように</h2>
+  <ul class="notes">
+    <li>外へは何も送りません（通信を止める設定が入っています）。AI も呼びません</li>
+    <li>書き込むのは 管理フォルダ\notebooklm\ の下だけ。元の資料は書き換えません</li>
+    <li>自分が作った md 以外は上書きせず、md を消すこともありません</li>
+  </ul>
+
+  <h2>動く環境</h2>
+  <table>
+    <tr><th>ブラウザ</th><td>Chrome・Edge（フォルダの読み書きに対応したもの）</td></tr>
+    <tr><th>変換する形式</th><td>.xlsx・.xlsm・.html・.htm</td></tr>
+    <tr><th>そのまま入れる形式</th><td>.pdf・.pptx・.docx・.csv・.txt・.md</td></tr>
+  </table>
+
+  <footer>qa-box — 1 人で使うローカルのツールです。</footer>
+</div>
+</body>
+</html>
