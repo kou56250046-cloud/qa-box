@@ -43,6 +43,8 @@ h2 { font-size: 17px; margin: 48px 0 14px; }
 .steps li { counter-increment: s; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); font-size: 14px; color: var(--label); }
 .steps b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
 .steps b::before { content: counter(s); display: inline-flex; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 12px; align-items: center; justify-content: center; vertical-align: 1px; }
+.more { margin: 14px 0 0; font-weight: 700; }
+.more a { color: var(--accent); }
 .notes { list-style: none; padding: 16px 18px; margin: 0; background: var(--sunk); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 6px; font-size: 14px; }
 .notes li::before { content: '✓'; color: var(--ok); font-weight: 700; margin-right: 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--card); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
@@ -74,6 +76,7 @@ footer { margin-top: 48px; font-size: 12.5px; color: var(--label); }
     <li><b>変換する</b>「要るものをまとめて変換」で、xlsx・html が 管理\notebooklm\sources\ に md としてできます。</li>
     <li><b>入れて記録</b>md と pdf などを NotebookLM に入れ、行の「入れた」を押します。更新されると印が変わります。</li>
   </ol>
+  <p class="more"><a href="guide.html">詳しい使い方と仕組み（フロー図つき） →</a></p>
 
   <h2>安心して使えるように</h2>
   <ul class="notes">

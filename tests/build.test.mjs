@@ -46,3 +46,17 @@ test('入口の検査: script・外の URL・イベントの属性があると�
   const bad = ['<script>x</script>', '<a href="https://example.com">x</a>', '<img src="//x/y.png">', '<a onclick="x">x</a>', '<link rel="stylesheet" href="a.css">'];
   for (const s of bad) assert.throws(() => checkLanding(ok.replace('</body>', s + '</body>')), Error, s);
 });
+
+test('--pages: guide.html（使い方と仕組み）も docs に写り、入口から辿れて、同じ検査が通る', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-box-guide-'));
+  const r = buildPages(dir);
+  const guide = fs.readFileSync(path.join(dir, 'guide.html'), 'utf8');
+  assert.equal(guide, r.guide);
+  checkLanding(guide, 'guide.html');
+  assert.ok(r.landing.includes('href="guide.html"'));
+  // 図は 5 枚（全体の流れ・振り分け・探す・変換・入れた）。marker の id はページの中で重ならない
+  assert.equal((guide.match(/<svg\b/g) || []).length, 5);
+  const ids = (guide.match(/<marker id="([^"]+)"/g) || []);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.throws(() => checkLanding(guide.replace('</body>', '<script>x</script></body>'), 'guide.html'), /guide\.html に script/);
+});

@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">
+<title>qa-box — 使い方と仕組み</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #FAFAF9; --card: #FFFFFF; --sunk: #F5F5F4; --line: #E7E5E4; --text: #1C1917; --label: #57534E; --faint: #6B645F;
+  --accent: #1E3A8A; --accent-bg: #EEF2FF; --on-accent: #FFFFFF;
+  --new: #1E40AF; --new-bg: #E0E7FF; --upd: #8A5300; --upd-bg: #FEF3C7; --ok: #166534; --ok-bg: #DCFCE7; --ng: #B91C1C; --ng-bg: #FEE2E2;
+  --mute: #44403C; --mute-bg: #EEEDEB;
+  --shadow: 0 1px 2px rgba(28, 25, 23, .05), 0 6px 18px rgba(28, 25, 23, .05);
+  --font: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --mono: Consolas, "Cascadia Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0F1115; --card: #171A21; --sunk: #1E222B; --line: #2A2F3A; --text: #E7E9EE; --label: #A9AFBC; --faint: #8A91A0;
+    --accent: #8EA8FF; --accent-bg: #1C2540; --on-accent: #0F1115;
+    --new: #A5B8FF; --new-bg: #1F2A4D; --upd: #F5C866; --upd-bg: #3A2E12; --ok: #7EDC9F; --ok-bg: #14321F; --ng: #FF9C9C; --ng-bg: #3D1A1A;
+    --mute: #C3C7D0; --mute-bg: #262B35;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 18px rgba(0, 0, 0, .3);
+  }
+}
+
+/* ===== flow-diagram（SVG 方式）の部品。雛形 ~/.claude/skills/flow-diagram/assets/flow-svg.html の写し ===== */
+:root {
+  --fd-auto-fill: #e3f2fd;     --fd-auto-stroke: #1565c0;
+  --fd-manual-fill: #fff3e0;   --fd-manual-stroke: #e65100;
+  --fd-decision-fill: #fff9c4; --fd-decision-stroke: #fbc02d;
+  --fd-ext-fill: #f5f5f5;      --fd-ext-stroke: #999999;
+  --fd-text: #1f2328; --fd-line: #4a4f57; --fd-label-bg: #ffffff;
+  --fd-group-fill: #fafafa;    --fd-group-stroke: #b0b4ba; --fd-group-text: #4a4f57;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fd-auto-fill: #12304a;     --fd-auto-stroke: #64b5f6;
+    --fd-manual-fill: #3d2614;   --fd-manual-stroke: #ffa25c;
+    --fd-decision-fill: #3a3410; --fd-decision-stroke: #fdd835;
+    --fd-ext-fill: #2a2c30;      --fd-ext-stroke: #8d939b;
+    --fd-text: #e8eaed; --fd-line: #b6bcc4; --fd-label-bg: #171A21;
+    --fd-group-fill: #1b1e25;    --fd-group-stroke: #5a6068; --fd-group-text: #b6bcc4;
+  }
+}
+.fd { margin: 0; overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; box-shadow: var(--shadow); }
+.fd svg { display: block; width: 100%; height: auto; }
+.fd.wide svg { min-width: 760px; }
+.fd.tall svg { min-width: 560px; max-width: 760px; margin: 0 auto; }
+.fd text { fill: var(--fd-text); font-size: 13px; font-family: inherit; }
+.fd .fd-auto rect, .fd .fd-auto polygon         { fill: var(--fd-auto-fill);     stroke: var(--fd-auto-stroke);     stroke-width: 2; }
+.fd .fd-manual rect, .fd .fd-manual polygon     { fill: var(--fd-manual-fill);   stroke: var(--fd-manual-stroke);   stroke-width: 2; }
+.fd .fd-decision rect, .fd .fd-decision polygon { fill: var(--fd-decision-fill); stroke: var(--fd-decision-stroke); stroke-width: 2; }
+.fd .fd-ext rect, .fd .fd-ext polygon           { fill: var(--fd-ext-fill);      stroke: var(--fd-ext-stroke);      stroke-width: 1; stroke-dasharray: 5 5; }
+.fd .fd-edge { fill: none; stroke: var(--fd-line); stroke-width: 1.6; }
+.fd .fd-edge.dot { stroke-dasharray: 5 4; }
+.fd .fd-arrowhead { fill: var(--fd-line); }
+.fd .fd-label rect { fill: var(--fd-label-bg); }
+.fd .fd-label text { font-size: 12px; }
+.fd .fd-group > rect { fill: var(--fd-group-fill); stroke: var(--fd-group-stroke); stroke-width: 1.2; }
+.fd .fd-group > text { fill: var(--fd-group-text); font-size: 12px; font-weight: 600; }
+.flow-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 12px; font-size: 13px; }
+.legend-item { display: flex; align-items: center; gap: 6px; }
+.legend-box { width: 22px; height: 14px; border-radius: 3px; border: 2px solid; box-sizing: border-box; }
+.lg-auto     { background: var(--fd-auto-fill);     border-color: var(--fd-auto-stroke); }
+.lg-manual   { background: var(--fd-manual-fill);   border-color: var(--fd-manual-stroke); }
+.lg-decision { background: var(--fd-decision-fill); border-color: var(--fd-decision-stroke); }
+.lg-ext      { background: var(--fd-ext-fill);      border-color: var(--fd-ext-stroke); border-style: dashed; border-width: 1px; }
+/* ===== ここまで ===== */
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 16px; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 15px; line-height: 1.75; -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 40px 20px 80px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo { width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, #1E3A8A, #4F6BD8); position: relative; flex: none; }
+.logo::before, .logo::after { content: ''; position: absolute; left: 9px; right: 9px; height: 4px; border-radius: 2px; background: #fff; }
+.logo::before { top: 11px; }
+.logo::after { top: 20px; right: 14px; }
+h1 { margin: 0; font-size: 24px; }
+.back { font-size: 13.5px; color: var(--accent); }
+h2 { font-size: 20px; margin: 56px 0 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+h2 .no { display: inline-flex; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 14px; align-items: center; justify-content: center; margin-right: 10px; vertical-align: 2px; }
+h3 { font-size: 16px; margin: 28px 0 8px; }
+p { margin: 8px 0; }
+.lead { color: var(--label); }
+a { color: var(--accent); }
+code { font-family: var(--mono); font-size: .88em; background: var(--sunk); border: 1px solid var(--line); padding: 0 5px; border-radius: 5px; }
+.toc { margin: 24px 0 0; padding: 14px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.toc ol { margin: 0; padding-left: 1.4em; columns: 2; column-gap: 32px; }
+.toc li { break-inside: avoid; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin: 12px 0; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { background: var(--sunk); color: var(--label); font-size: 13px; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.n { white-space: nowrap; font-weight: 700; color: var(--accent); }
+.note { font-size: 13.5px; color: var(--label); background: var(--sunk); border-left: 3px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; }
+
+/* 印のバッジ（本体と同じ見た目） */
+.mark { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 0 10px 0 8px; font-size: 12.5px; font-weight: 600; line-height: 22px; white-space: nowrap; background: var(--mute-bg); color: var(--mute); }
+.mark.m-new { background: var(--new-bg); color: var(--new); }
+.mark.m-new::before { content: '●'; font-size: 8px; }
+.mark.m-upd { background: var(--upd-bg); color: var(--upd); }
+.mark.m-upd::before { content: '↻'; }
+.mark.m-ok { background: var(--ok-bg); color: var(--ok); }
+.mark.m-ok::before { content: '✓'; }
+.mark.m-ng { background: var(--ng-bg); color: var(--ng); }
+.mark.m-ng::before { content: '!'; font-weight: 800; }
+.mark.m-wait::before { content: '○'; }
+.mark.m-none { background: transparent; color: var(--faint); font-weight: 400; border: 1px dashed var(--line); }
+
+/* 印の並び（左から右へ、きっかけを矢印の上に書く） */
+.track { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 10px 0; }
+.track .to { display: inline-flex; flex-direction: column; align-items: center; min-width: 90px; padding: 0 6px; font-size: 12px; color: var(--label); line-height: 1.3; text-align: center; }
+.track .to::after { content: '→'; font-size: 18px; color: var(--faint); line-height: 1; }
+.track-name { width: 100%; font-size: 12.5px; font-weight: 700; color: var(--label); }
+
+/* フォルダの木 */
+.tree { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; font-size: 14px; box-shadow: var(--shadow); overflow-x: auto; }
+.tree ul { list-style: none; margin: 0; padding-left: 22px; position: relative; }
+.tree > ul { padding-left: 0; }
+.tree li { position: relative; padding: 3px 0 3px 18px; white-space: nowrap; }
+.tree ul ul li::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--line); }
+.tree ul ul li:last-child::before { bottom: auto; height: 16px; }
+.tree ul ul li::after { content: ''; position: absolute; left: 0; top: 16px; width: 12px; border-top: 1px solid var(--line); }
+.tree .f { font-family: var(--mono); font-size: 13.5px; }
+.tree .d::before { content: '📁 '; }
+.tree .fi::before { content: '📄 '; }
+.tag { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 20px; vertical-align: 1px; }
+.t-read { background: var(--new-bg); color: var(--new); }
+.t-write { background: var(--upd-bg); color: var(--upd); }
+.t-skip { background: var(--mute-bg); color: var(--mute); }
+.tree .why { margin-left: 8px; font-size: 12.5px; color: var(--label); white-space: normal; }
+.tags-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; margin: 8px 0; }
+
+@media (max-width: 640px) {
+  .wrap { padding-top: 24px; }
+  .toc ol { columns: 1; }
+  h2 { margin-top: 44px; }
+  .tree li { white-space: normal; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><h1>qa-box の使い方と仕組み</h1></div>
+  <p><a class="back" href="index.html">← 配布ページへ戻る</a></p>
+  <p class="lead">久しぶりに開いたとき用のメモ。画面の言葉（印の名前・ボタンの名前）はそのまま使っています。</p>
+
+  <nav class="toc" aria-label="目次">
+    <ol>
+      <li><a href="#flow">全体の流れ</a></li>
+      <li><a href="#folders">フォルダの構成（どこを読み、どこに書くか）</a></li>
+      <li><a href="#sort">ファイルの振り分け</a></li>
+      <li><a href="#marks">印の変わり方</a></li>
+      <li><a href="#inside">押したときに中で起きること</a></li>
+      <li><a href="#counts">件数の数え方</a></li>
+      <li><a href="#trouble">困ったとき</a></li>
+    </ol>
+  </nav>
+
+  <!-- ================= 1. 全体の流れ ================= -->
+  <h2 id="flow"><span class="no">1</span>全体の流れ</h2>
+  <p>自分・qa-box・NotebookLM の分担。qa-box がするのは「探す・変換・記録」だけで、NotebookLM に入れるのは自分の手です。資料が更新されたら「探し直す」で②に戻ります。</p>
+  <div class="flow-legend">
+    <div class="legend-item"><span class="legend-box lg-manual"></span>人の対応（自分）</div>
+    <div class="legend-item"><span class="legend-box lg-auto"></span>自動処理（qa-box）</div>
+    <div class="legend-item"><span class="legend-box lg-ext"></span>外部（NotebookLM）</div>
+  </div>
+  <figure class="fd wide">
+  <svg viewBox="0 0 1204 368" role="img" aria-labelledby="t-flow">
+    <title id="t-flow">自分が案件フォルダを選ぶと、qa-box が探して変換する。自分が NotebookLM に入れて「入れた」を押すと、qa-box が記録する。資料が更新されたら探し直す。</title>
+    <defs><marker id="ah-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="fd-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+    <g class="fd-group"><rect x="16" y="16" width="1172" height="92" rx="10"/><text x="28" y="56">NotebookLM</text><text x="28" y="74">（外部）</text></g>
+    <g class="fd-group"><rect x="16" y="124" width="1172" height="92" rx="10"/><text x="28" y="174">自分</text></g>
+    <g class="fd-group"><rect x="16" y="232" width="1172" height="120" rx="10"/><text x="28" y="280">qa-box</text><text x="28" y="298">（自動）</text></g>
+
+    <path class="fd-edge" d="M200,204 V224 H420 V240" marker-end="url(#ah-flow)"/>
+    <path class="fd-edge" d="M512,276 H548" marker-end="url(#ah-flow)"/>
+    <path class="fd-edge" d="M640,240 V224 H860 V204" marker-end="url(#ah-flow)"/>
+    <path class="fd-edge" d="M860,132 V100" marker-end="url(#ah-flow)"/>
+    <path class="fd-edge" d="M952,168 H988" marker-end="url(#ah-flow)"/>
+    <path class="fd-edge" d="M1080,204 V240" marker-end="url(#ah-flow)"/>
+    <path class="fd-edge" d="M1080,312 V336 H420 V312" marker-end="url(#ah-flow)"/>
+    <g class="fd-label"><rect x="626" y="326" width="244" height="20"/><text x="748" y="341" text-anchor="middle">資料が更新されたら「探し直す」（自分）</text></g>
+
+    <g class="fd-manual" data-id="SEL"><rect x="108" y="132" width="184" height="72" rx="6"/><text x="200" y="162" text-anchor="middle">① フォルダを選ぶ<tspan x="200" dy="1.35em">（自分）読み書きを許可</tspan></text></g>
+    <g class="fd-auto" data-id="SCAN"><rect x="328" y="240" width="184" height="72" rx="6"/><text x="420" y="270" text-anchor="middle">② 探す（自動）<tspan x="420" dy="1.35em">振り分けて印を付ける</tspan></text></g>
+    <g class="fd-auto" data-id="CONV"><rect x="548" y="240" width="184" height="72" rx="6"/><text x="640" y="270" text-anchor="middle">③ 変換（自動）<tspan x="640" dy="1.35em">xlsx・html → md</tspan></text></g>
+    <g class="fd-manual" data-id="PUT"><rect x="768" y="132" width="184" height="72" rx="6"/><text x="860" y="162" text-anchor="middle">④ NotebookLM に入れる<tspan x="860" dy="1.35em">（自分）md と pdf など</tspan></text></g>
+    <g class="fd-ext" data-id="SRC"><rect x="768" y="28" width="184" height="72" rx="6"/><text x="860" y="58" text-anchor="middle">NotebookLM のソース<tspan x="860" dy="1.35em">（今回の対象外）</tspan></text></g>
+    <g class="fd-manual" data-id="MARK"><rect x="988" y="132" width="184" height="72" rx="6"/><text x="1080" y="162" text-anchor="middle">⑤「入れた」を押す<tspan x="1080" dy="1.35em">（自分）行ごと・まとめて</tspan></text></g>
+    <g class="fd-auto" data-id="REC"><rect x="988" y="240" width="184" height="72" rx="6"/><text x="1080" y="270" text-anchor="middle">⑥ 記録（自動）<tspan x="1080" dy="1.35em">_index.json に書く</tspan></text></g>
+  </svg>
+  </figure>
+  <table>
+    <tr><th>ステップ</th><th>すること</th><th>画面では</th></tr>
+    <tr><td class="n">①</td><td>案件のフォルダ（例: 案件\A案件）を選び、読み書きを許可する。次からは前回のフォルダを開ける</td><td>「案件のフォルダを選ぶ」「前回のフォルダを開く: …」</td></tr>
+    <tr><td class="n">②</td><td>フォルダを辿って資料を振り分け、印を付けて 2 つの表に出す（<a href="#sort">3</a>・<a href="#marks">4</a>）</td><td>選ぶと自動。後からは「探し直す」</td></tr>
+    <tr><td class="n">③</td><td>xlsx・html を md にして <code>管理\notebooklm\sources\</code> に置く</td><td>「要るものをまとめて変換（N 件）」か、行の「変換」</td></tr>
+    <tr><td class="n">④</td><td>sources\ の md と、そのまま入れる資料（pdf など）を NotebookLM に入れる。md の名前は「名前をコピー」で貼れる</td><td>qa-box の外（NotebookLM の画面）</td></tr>
+    <tr><td class="n">⑤</td><td>入れたものの「入れた」を押す</td><td>行の「入れた」、「md をまとめて入れたにする」「表示中をまとめて入れたにする」</td></tr>
+    <tr><td class="n">⑥</td><td>押した時点の値を <code>_index.json</code> に覚える。後で変わると「入れた後に更新あり」になる</td><td>自動</td></tr>
+  </table>
+
+  <!-- ================= 2. フォルダの構成 ================= -->
+  <h2 id="folders"><span class="no">2</span>フォルダの構成（どこを読み、どこに書くか）</h2>
+  <p>書くのは <code>管理フォルダ\notebooklm\</code> の下だけです。元の資料には書きません。</p>
+  <div class="tags-legend"><span><span class="tag t-read">読む</span> 中を読むだけ</span><span><span class="tag t-write">書く</span> qa-box が作る・書き直す</span><span><span class="tag t-skip">探さない</span> 一覧にも件数にも出ない</span></div>
+  <div class="tree">
+    <ul>
+      <li><span class="f d">A案件\</span><span class="why">選んだ案件のフォルダ</span>
+        <ul>
+          <li><span class="f d">01_…〜98_… \</span><span class="tag t-read">読む</span><span class="why">資料。下のフォルダまで（32 段まで）</span></li>
+          <li><span class="f d">_下書き\ ・ .git\</span><span class="tag t-skip">探さない</span><span class="why">名前が _ か . で始まるフォルダ</span></li>
+          <li><span class="f fi">~$仕様.xlsx</span><span class="tag t-skip">探さない</span><span class="why">Office の一時ファイル（_ . で始まるファイルも）</span></li>
+          <li><span class="f d">99_アーカイブ\</span><span class="tag t-skip">探さない</span><span class="why">直下の「アーカイブ」「数字_アーカイブ」</span></li>
+          <li><span class="f d">00_管理\</span><span class="tag t-read">読む</span><span class="why">管理フォルダ。中の資料（体制図.xlsx など）も対象</span>
+            <ul>
+              <li><span class="f d">notebooklm\</span><span class="tag t-skip">探さない</span><span class="why">qa-box の書き場。資料としては探さない</span>
+                <ul>
+                  <li><span class="f fi">_index.json</span><span class="tag t-write">書く</span><span class="why">どの資料をどの md にしたか・いつ入れたか</span></li>
+                  <li><span class="f fi">_index.broken-&lt;日時&gt;.json</span><span class="tag t-write">書く</span><span class="why">_index.json が壊れていたときの控え</span></li>
+                  <li><span class="f d">sources\</span><span class="why">NotebookLM に入れるもの</span>
+                    <ul>
+                      <li><span class="f fi">資料_&lt;元の名前&gt;.md</span><span class="tag t-write">書く</span><span class="why">qa-box が作る md。上書きするのはこれだけ。消さない</span></li>
+                      <li><span class="f fi">案件ボード_YYYYMMDD.md</span><span class="tag t-read">読む</span><span class="why">案件ハブが書く md。名前がぶつからないよう避けるだけ</span></li>
+                    </ul>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </div>
+  <p class="note">管理フォルダは、選んだフォルダの直下の <code>管理</code> か <code>&lt;半角数字&gt;_管理</code>。2 つ以上あれば名前の順で最初（<code>00_管理</code> が <code>管理</code> より先）。無いときは変換と「入れた」を押せません。qa-box は管理フォルダを自分では作りません。</p>
+
+  <!-- ================= 3. ファイルの振り分け ================= -->
+  <h2 id="sort"><span class="no">3</span>ファイルの振り分け</h2>
+  <p>探すときに、ファイル 1 つずつを次の順で振り分けます。</p>
+  <div class="flow-legend">
+    <div class="legend-item"><span class="legend-box lg-auto"></span>自動処理（qa-box）</div>
+    <div class="legend-item"><span class="legend-box lg-decision"></span>条件分岐</div>
+    <div class="legend-item"><span class="legend-box lg-ext"></span>対象外（一覧に出さない）</div>
+  </div>
+  <figure class="fd tall">
+  <svg viewBox="0 0 916 624" role="img" aria-labelledby="t-sort">
+    <title id="t-sort">探さない場所と一時ファイルを除き、拡張子で「変換する」「そのまま入れる」「対象外」に分ける。</title>
+    <defs><marker id="ah-sort" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="fd-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+    <path class="fd-edge" d="M420,88 V112" marker-end="url(#ah-sort)"/>
+    <path class="fd-edge" d="M590,160 H660" marker-end="url(#ah-sort)"/>
+    <path class="fd-edge" d="M420,208 V248" marker-end="url(#ah-sort)"/>
+    <path class="fd-edge" d="M590,296 H780 V196" marker-end="url(#ah-sort)"/>
+    <path class="fd-edge" d="M420,344 V384" marker-end="url(#ah-sort)"/>
+    <path class="fd-edge" d="M250,432 H160 V536" marker-end="url(#ah-sort)"/>
+    <path class="fd-edge" d="M420,480 V536" marker-end="url(#ah-sort)"/>
+    <path class="fd-edge" d="M590,432 H680 V536" marker-end="url(#ah-sort)"/>
+    <g class="fd-label"><rect x="602" y="150" width="44" height="20"/><text x="624" y="165" text-anchor="middle">はい</text></g>
+    <g class="fd-label"><rect x="394" y="218" width="52" height="20"/><text x="420" y="233" text-anchor="middle">いいえ</text></g>
+    <g class="fd-label"><rect x="660" y="286" width="44" height="20"/><text x="682" y="301" text-anchor="middle">はい</text></g>
+    <g class="fd-label"><rect x="394" y="354" width="52" height="20"/><text x="420" y="369" text-anchor="middle">いいえ</text></g>
+    <g class="fd-label"><rect x="112" y="486" width="96" height="20"/><text x="160" y="501" text-anchor="middle">変換する形式</text></g>
+    <g class="fd-label"><rect x="352" y="498" width="136" height="20"/><text x="420" y="513" text-anchor="middle">そのまま入れる形式</text></g>
+    <g class="fd-label"><rect x="644" y="486" width="72" height="20"/><text x="680" y="501" text-anchor="middle">それ以外</text></g>
+
+    <g class="fd-auto" data-id="WALK"><rect x="280" y="16" width="280" height="72" rx="6"/><text x="420" y="46" text-anchor="middle">① フォルダを辿る（自動）<tspan x="420" dy="1.35em">下のフォルダまで・32 段まで</tspan></text></g>
+    <g class="fd-decision" data-id="PLACE"><polygon points="420,112 590,160 420,208 250,160"/><text x="420" y="156" text-anchor="middle">② 探さない場所か<tspan x="420" dy="1.35em">（_ . 始まり・アーカイブ）</tspan></text></g>
+    <g class="fd-decision" data-id="TEMP"><polygon points="420,248 590,296 420,344 250,296"/><text x="420" y="292" text-anchor="middle">③ 一時ファイルか<tspan x="420" dy="1.35em">（名前が _ . ~$ で始まる）</tspan></text></g>
+    <g class="fd-decision" data-id="EXT"><polygon points="420,384 590,432 420,480 250,432"/><text x="420" y="428" text-anchor="middle">④ どの形式か<tspan x="420" dy="1.35em">（拡張子で分ける）</tspan></text></g>
+    <g class="fd-ext" data-id="SKIP"><rect x="660" y="124" width="240" height="72" rx="6"/><text x="780" y="154" text-anchor="middle">探さない<tspan x="780" dy="1.35em">（一覧にも件数にも出ない）</tspan></text></g>
+    <g class="fd-auto" data-id="CONVX"><rect x="40" y="536" width="240" height="72" rx="6"/><text x="160" y="566" text-anchor="middle">変換する資料の表<tspan x="160" dy="1.35em">xlsx・xlsm・html・htm</tspan></text></g>
+    <g class="fd-auto" data-id="ASISX"><rect x="300" y="536" width="240" height="72" rx="6"/><text x="420" y="566" text-anchor="middle">そのまま入れる資料の表<tspan x="420" dy="1.35em">pdf・pptx・docx・csv・txt・md</tspan></text></g>
+    <g class="fd-ext" data-id="OTHER"><rect x="560" y="536" width="240" height="72" rx="6"/><text x="680" y="566" text-anchor="middle">対象外（一覧に出さない）<tspan x="680" dy="1.35em">件数だけ数える</tspan></text></g>
+  </svg>
+  </figure>
+  <table>
+    <tr><th>ステップ</th><th>中身</th></tr>
+    <tr><td class="n">①</td><td>32 段より深いフォルダは探さない（「32 段より深いフォルダは探していません」と出る）。ファイルが 5,000 件を超えたらそこで打ち切る</td></tr>
+    <tr><td class="n">②</td><td>名前が <code>_</code> か <code>.</code> で始まるフォルダ、直下の <code>99_アーカイブ</code>（<code>アーカイブ</code>・<code>&lt;数字&gt;_アーカイブ</code>）、管理フォルダの下の <code>notebooklm\</code></td></tr>
+    <tr><td class="n">③</td><td>名前が <code>_</code>・<code>.</code>・<code>~$</code> で始まるファイル</td></tr>
+    <tr><td class="n">④</td><td>変換する: NotebookLM が受け付けない形式。そのまま入れる: NotebookLM がそのまま受け付けるので、md にすると二重になる。対象外: 画像・xls など（件数だけカードに出る）</td></tr>
+  </table>
+
+  <!-- ================= 4. 印の変わり方 ================= -->
+  <h2 id="marks"><span class="no">4</span>印の変わり方</h2>
+  <p>印は「探すたび」に、元のファイルの<b>大きさと更新日時</b>、sources\ の md、<code>_index.json</code> の記録を比べて付け直します。矢印の上がきっかけです。</p>
+
+  <h3>変換の印（変換する資料だけ）</h3>
+  <div class="track">
+    <span class="track-name">ふつうの流れ</span>
+    <span class="mark m-new">新規</span><span class="to">変換する</span><span class="mark m-ok">最新</span><span class="to">元の大きさか<br>更新日時が変わる</span><span class="mark m-upd">更新あり</span><span class="to">変換し直す</span><span class="mark m-ok">最新</span>
+  </div>
+  <div class="track">
+    <span class="track-name">md を消したとき</span>
+    <span class="mark m-ok">最新</span><span class="to">sources\ の md を<br>人が消す</span><span class="mark m-ng">md が無い</span><span class="to">変換し直す</span><span class="mark m-ok">最新</span>
+  </div>
+  <p class="note">取り戻した md（<code>_index.json</code> に載っていなかった自分の md）は「更新あり」から始まります。変換し直すと「最新」になります。</p>
+
+  <h3>入れた印 — 変換する資料</h3>
+  <div class="track">
+    <span class="track-name">ふつうの流れ</span>
+    <span class="mark m-none">—</span><span class="to">変換する<br>（md ができる）</span><span class="mark m-wait">未確認</span><span class="to">「入れた」を押す</span><span class="mark m-ok">入れた</span><span class="to">md を作り直す<br>（変換し直す）</span><span class="mark m-upd">入れた後に更新あり</span><span class="to">入れ直して<br>「入れた」を押す</span><span class="mark m-ok">入れた</span>
+  </div>
+  <p class="note"><b>元が変わっただけでは「入れた後に更新あり」にしません。</b>NotebookLM の中身と md はまだ同じだからです。このときは変換の印が「更新あり」になるので、変換し直す → 入れた印が「入れた後に更新あり」になる → 入れ直す、の順です。md が無い間（新規・md が無い）は「—」で、「入れた」は押せません。</p>
+
+  <h3>入れた印 — そのまま入れる資料</h3>
+  <div class="track">
+    <span class="track-name">ふつうの流れ</span>
+    <span class="mark m-wait">未確認</span><span class="to">「入れた」を押す</span><span class="mark m-ok">入れた</span><span class="to">元の大きさか<br>更新日時が変わる</span><span class="mark m-upd">入れた後に更新あり</span><span class="to">入れ直して<br>「入れた」を押す</span><span class="mark m-ok">入れた</span>
+  </div>
+  <p class="note"><code>_index.json</code> が壊れて作り直したときは、入れた印がすべて「未確認」に戻ります（md は取り戻すので、変換し直しは要りません）。</p>
+
+  <!-- ================= 5. 押したときに中で起きること ================= -->
+  <h2 id="inside"><span class="no">5</span>押したときに中で起きること</h2>
+  <div class="flow-legend">
+    <div class="legend-item"><span class="legend-box lg-auto"></span>自動処理（qa-box）</div>
+    <div class="legend-item"><span class="legend-box lg-manual"></span>人の対応（自分）</div>
+    <div class="legend-item"><span class="legend-box lg-decision"></span>条件分岐</div>
+  </div>
+
+  <h3>探す（フォルダを選んだとき・「探し直す」）</h3>
+  <figure class="fd tall">
+  <svg viewBox="0 0 816 720" role="img" aria-labelledby="t-scan">
+    <title id="t-scan">管理フォルダを選び、フォルダを辿り、_index.json を読み、載っていない md を取り戻してから印を付ける。</title>
+    <defs><marker id="ah-scan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="fd-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+    <path class="fd-edge" d="M300,88 V112" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M450,160 H520" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M300,208 V248" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M300,320 V344" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M300,396 V420" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M450,468 H520" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M660,504 V592 H440" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M300,516 V556" marker-end="url(#ah-scan)"/>
+    <path class="fd-edge" d="M300,628 V652" marker-end="url(#ah-scan)"/>
+    <g class="fd-label"><rect x="459" y="150" width="52" height="20"/><text x="485" y="165" text-anchor="middle">いいえ</text></g>
+    <g class="fd-label"><rect x="278" y="218" width="44" height="20"/><text x="300" y="233" text-anchor="middle">はい</text></g>
+    <g class="fd-label"><rect x="459" y="458" width="52" height="20"/><text x="485" y="473" text-anchor="middle">いいえ</text></g>
+    <g class="fd-label"><rect x="278" y="526" width="44" height="20"/><text x="300" y="541" text-anchor="middle">はい</text></g>
+
+    <g class="fd-auto" data-id="ADMIN"><rect x="140" y="16" width="320" height="72" rx="6"/><text x="300" y="46" text-anchor="middle">① 管理フォルダを選ぶ（自動）<tspan x="300" dy="1.35em">直下の 00_管理・管理 の名前順で最初</tspan></text></g>
+    <g class="fd-decision" data-id="HASADMIN"><polygon points="300,112 450,160 300,208 150,160"/><text x="300" y="165" text-anchor="middle">② 管理フォルダがあるか</text></g>
+    <g class="fd-manual" data-id="STOP"><rect x="520" y="114" width="280" height="92" rx="6"/><text x="660" y="142" text-anchor="middle">変換と「入れた」を止める<tspan x="660" dy="1.35em">（自分）00_管理 を作って</tspan><tspan x="660" dy="1.35em">選び直す</tspan></text></g>
+    <g class="fd-auto" data-id="WALK2"><rect x="140" y="248" width="320" height="72" rx="6"/><text x="300" y="278" text-anchor="middle">③ フォルダを辿る（自動）<tspan x="300" dy="1.35em">振り分け（3）・5,000 件まで</tspan></text></g>
+    <g class="fd-auto" data-id="READIDX"><rect x="140" y="344" width="320" height="52" rx="6"/><text x="300" y="375" text-anchor="middle">④ _index.json を読む（自動）</text></g>
+    <g class="fd-decision" data-id="IDXOK"><polygon points="300,420 450,468 300,516 150,468"/><text x="300" y="464" text-anchor="middle">⑤ 読めるか<tspan x="300" dy="1.35em">（_index.json）</tspan></text></g>
+    <g class="fd-auto" data-id="FIX"><rect x="520" y="432" width="280" height="72" rx="6"/><text x="660" y="462" text-anchor="middle">控えに写して作り直す（自動）<tspan x="660" dy="1.35em">_index.broken-&lt;日時&gt;.json</tspan></text></g>
+    <g class="fd-auto" data-id="RECLAIM"><rect x="140" y="556" width="300" height="72" rx="6"/><text x="290" y="586" text-anchor="middle">⑥ 載っていない md を取り戻す<tspan x="290" dy="1.35em">（自動）先頭が「# 資料:」の md</tspan></text></g>
+    <g class="fd-auto" data-id="MARKS"><rect x="140" y="652" width="320" height="52" rx="6"/><text x="300" y="683" text-anchor="middle">⑦ 印を付けて表にする（自動）</text></g>
+  </svg>
+  </figure>
+  <table>
+    <tr><th>ステップ</th><th>中身</th></tr>
+    <tr><td class="n">②</td><td>無いと「案件のフォルダに『00_管理』（または『管理』）のフォルダがありません」と出て、変換と「入れた」を押せない。表は出る</td></tr>
+    <tr><td class="n">⑤</td><td>JSON として読めないときは控えに写してから空で作り直す。写せなかったら <code>_index.json</code> に触らず、変換と「入れた」を止める。10MB を超えるときも止める</td></tr>
+    <tr><td class="n">⑥</td><td>sources\ の <code>資料_*.md</code> で、<code>_index.json</code> に載っていないものの先頭を読む。1 行目が <code># 資料: &lt;名前&gt;</code>、次の行が <code>- 元の場所: &lt;位置&gt;</code> なら自分の md として記録し直す（二重に作らないため）</td></tr>
+    <tr><td class="n">⑦</td><td>表は既定で「手を動かすもの」だけを出す（<a href="#counts">6</a>）</td></tr>
+  </table>
+
+  <h3>変換（「要るものをまとめて変換」・行の「変換」）</h3>
+  <figure class="fd tall">
+  <svg viewBox="0 0 896 1076" role="img" aria-labelledby="t-conv">
+    <title id="t-conv">50MB 以下の資料を、Excel は表か 1 行ずつのブロックに、html は文字コードを判定して md にし、名前を決めて書き、_index.json に記録する。</title>
+    <defs><marker id="ah-conv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="fd-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+    <path class="fd-edge" d="M530,64 H600" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M400,112 V152" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M270,200 H180 V272" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M530,200 H620 V272" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M180,344 V384" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M186,496 V536" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M336,440 H400" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M186,608 V676 H240" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M480,476 V640" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M620,364 V676 H560" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M400,712 V736" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M400,808 V832" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M560,880 H620" marker-end="url(#ah-conv)"/>
+    <path class="fd-edge" d="M400,928 V968" marker-end="url(#ah-conv)"/>
+    <g class="fd-label"><rect x="539" y="54" width="52" height="20"/><text x="565" y="69" text-anchor="middle">いいえ</text></g>
+    <g class="fd-label"><rect x="378" y="122" width="44" height="20"/><text x="400" y="137" text-anchor="middle">はい</text></g>
+    <g class="fd-label"><rect x="146" y="226" width="68" height="20"/><text x="180" y="241" text-anchor="middle">xlsx・xlsm</text></g>
+    <g class="fd-label"><rect x="588" y="226" width="64" height="20"/><text x="620" y="241" text-anchor="middle">html・htm</text></g>
+    <g class="fd-label"><rect x="164" y="506" width="44" height="20"/><text x="186" y="521" text-anchor="middle">はい</text></g>
+    <g class="fd-label"><rect x="342" y="430" width="52" height="20"/><text x="368" y="445" text-anchor="middle">いいえ</text></g>
+    <g class="fd-label"><rect x="564" y="870" width="52" height="20"/><text x="590" y="885" text-anchor="middle">いいえ</text></g>
+    <g class="fd-label"><rect x="378" y="938" width="44" height="20"/><text x="400" y="953" text-anchor="middle">はい</text></g>
+
+    <g class="fd-decision" data-id="SIZE"><polygon points="400,16 530,64 400,112 270,64"/><text x="400" y="69" text-anchor="middle">① 50MB 以下か</text></g>
+    <g class="fd-auto" data-id="ERR"><rect x="600" y="28" width="280" height="72" rx="6"/><text x="740" y="58" text-anchor="middle">行に理由を出す（自動）<tspan x="740" dy="1.35em">ほかの資料は続ける</tspan></text></g>
+    <g class="fd-decision" data-id="FMT"><polygon points="400,152 530,200 400,248 270,200"/><text x="400" y="205" text-anchor="middle">② どの形式か</text></g>
+    <g class="fd-auto" data-id="XL"><rect x="60" y="272" width="240" height="72" rx="6"/><text x="180" y="302" text-anchor="middle">③ Excel を読む（自動）<tspan x="180" dy="1.35em">非表示のシートは除く</tspan></text></g>
+    <g class="fd-auto" data-id="HT"><rect x="500" y="272" width="240" height="92" rx="6"/><text x="620" y="300" text-anchor="middle">③ html を読む（自動）<tspan x="620" dy="1.35em">文字コード: BOM → meta</tspan><tspan x="620" dy="1.35em">→ UTF-8 → Shift_JIS</tspan></text></g>
+    <g class="fd-decision" data-id="TBL"><polygon points="186,384 336,440 186,496 36,440"/><text x="186" y="436" text-anchor="middle">④ 表にするか<tspan x="186" dy="1.35em">（8 列以下・40 字以下）</tspan></text></g>
+    <g class="fd-auto" data-id="TBLY"><rect x="86" y="536" width="200" height="72" rx="6"/><text x="186" y="566" text-anchor="middle">シートを md の表に<tspan x="186" dy="1.35em">（自動）</tspan></text></g>
+    <g class="fd-auto" data-id="TBLN"><rect x="400" y="404" width="160" height="72" rx="6"/><text x="480" y="434" text-anchor="middle">1 行＝1 ブロック<tspan x="480" dy="1.35em">（見出し: 値）</tspan></text></g>
+    <g class="fd-auto" data-id="NAME"><rect x="240" y="640" width="320" height="72" rx="6"/><text x="400" y="670" text-anchor="middle">⑤ md の名前を決める（自動）<tspan x="400" dy="1.35em">資料_&lt;名前&gt;.md・重なれば _2</tspan></text></g>
+    <g class="fd-auto" data-id="WRITE"><rect x="260" y="736" width="280" height="72" rx="6"/><text x="400" y="766" text-anchor="middle">⑥ md を書く（自動）<tspan x="400" dy="1.35em">notebooklm\sources\</tspan></text></g>
+    <g class="fd-decision" data-id="IDXW"><polygon points="400,832 560,880 400,928 240,880"/><text x="400" y="876" text-anchor="middle">⑦ _index.json を<tspan x="400" dy="1.35em">書けたか</tspan></text></g>
+    <g class="fd-auto" data-id="STOPW"><rect x="620" y="844" width="260" height="72" rx="6"/><text x="750" y="874" text-anchor="middle">まとめて変換を止める（自動）<tspan x="750" dy="1.35em">書いた md は次に探すと戻る</tspan></text></g>
+    <g class="fd-auto" data-id="DONE"><rect x="240" y="968" width="320" height="92" rx="6"/><text x="400" y="996" text-anchor="middle">⑧ 変換の印が「最新」に（自動）<tspan x="400" dy="1.35em">入れた印は「未確認」か</tspan><tspan x="400" dy="1.35em">「入れた後に更新あり」</tspan></text></g>
+  </svg>
+  </figure>
+  <table>
+    <tr><th>ステップ</th><th>中身</th></tr>
+    <tr><td class="n">①</td><td>50MB を超える資料は読まない。読めない・壊れている・パスワード付きのときも、その行に理由を出してほかを続ける（<a href="#trouble">7</a>）</td></tr>
+    <tr><td class="n">③</td><td>Excel はシートごとに <code>## シート: &lt;名前&gt;</code>。20,000 行・200 列で切る。html は見出し・段落・箇条書き・表・pre を取り出し、script・style・画像（alt は残す）・フォームの部品は捨てる</td></tr>
+    <tr><td class="n">④</td><td>8 列以下で、どのセルも 40 字以下なら md の表。そうでなければ 1 行ずつ <code>### &lt;行番号&gt;行目</code> と「- 見出し: 値」</td></tr>
+    <tr><td class="n">⑤</td><td>作り直すときは同じ名前に上書きする。その名前に <code>_index.json</code> に載っていないファイル（案件ボードの md・人が置いたもの）があれば上書きせず <code>_2</code>、<code>_3</code> …。名前全体は 200 字まで</td></tr>
+    <tr><td class="n">⑥</td><td>md の先頭に <code># 資料: &lt;元の名前&gt;</code>・元の場所・元の更新・変換した日時・形式を書く。50 万字を超えた md は行に注意が出る</td></tr>
+    <tr><td class="n">⑦</td><td>md を 1 件書くたびに <code>_index.json</code> を書き直す。途中で閉じても書き終えた分は残る</td></tr>
+  </table>
+
+  <h3>入れた（行の「入れた」・まとめて入れたにする）</h3>
+  <figure class="fd tall">
+  <svg viewBox="0 0 756 516" role="img" aria-labelledby="t-enter">
+    <title id="t-enter">「入れた」を押すと、変換する資料は md を作った日時を、そのまま入れる資料は元の大きさと更新日時を _index.json に覚える。</title>
+    <defs><marker id="ah-enter" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="fd-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+    <path class="fd-edge" d="M400,88 V112" marker-end="url(#ah-enter)"/>
+    <path class="fd-edge" d="M270,160 H180 V248" marker-end="url(#ah-enter)"/>
+    <path class="fd-edge" d="M530,160 H620 V248" marker-end="url(#ah-enter)"/>
+    <path class="fd-edge" d="M180,320 V368 H260" marker-end="url(#ah-enter)"/>
+    <path class="fd-edge" d="M620,320 V368 H540" marker-end="url(#ah-enter)"/>
+    <path class="fd-edge" d="M400,404 V428" marker-end="url(#ah-enter)"/>
+    <g class="fd-label"><rect x="128" y="194" width="104" height="20"/><text x="180" y="209" text-anchor="middle">変換する資料</text></g>
+    <g class="fd-label"><rect x="552" y="194" width="136" height="20"/><text x="620" y="209" text-anchor="middle">そのまま入れる資料</text></g>
+
+    <g class="fd-manual" data-id="PRESS"><rect x="260" y="16" width="280" height="72" rx="6"/><text x="400" y="46" text-anchor="middle">① 「入れた」を押す（自分）<tspan x="400" dy="1.35em">行ごと・まとめて</tspan></text></g>
+    <g class="fd-decision" data-id="KIND"><polygon points="400,112 530,160 400,208 270,160"/><text x="400" y="165" text-anchor="middle">② どちらの資料か</text></g>
+    <g class="fd-auto" data-id="KEEPMD"><rect x="40" y="248" width="280" height="72" rx="6"/><text x="180" y="278" text-anchor="middle">③ md を作った日時を覚える<tspan x="180" dy="1.35em">（自動）作り直すと変わる</tspan></text></g>
+    <g class="fd-auto" data-id="KEEPSRC"><rect x="480" y="248" width="280" height="72" rx="6"/><text x="620" y="278" text-anchor="middle">③ 元の大きさと更新日時を<tspan x="620" dy="1.35em">覚える（自動）</tspan></text></g>
+    <g class="fd-auto" data-id="SAVE"><rect x="260" y="332" width="280" height="72" rx="6"/><text x="400" y="362" text-anchor="middle">④ _index.json を書く（自動）<tspan x="400" dy="1.35em">書けなければ書き込みを止める</tspan></text></g>
+    <g class="fd-auto" data-id="DONE2"><rect x="260" y="428" width="280" height="72" rx="6"/><text x="400" y="458" text-anchor="middle">⑤ 入れた印が「入れた」に<tspan x="400" dy="1.35em">押した行は探し直すまで残る</tspan></text></g>
+  </svg>
+  </figure>
+  <p class="note">押した行は、探し直すか「すべて表示」を切り替えるまで表に残ります（行が詰まって隣を押し間違えないように）。押せるのは md がある行だけです。</p>
+
+  <!-- ================= 6. 件数の数え方 ================= -->
+  <h2 id="counts"><span class="no">6</span>件数の数え方</h2>
+  <p>画面上部のステップと件数カード、表の「隠しています」は、次のとおりに数えています。</p>
+  <table>
+    <tr><th>表示</th><th>数え方</th></tr>
+    <tr><td>要変換</td><td>変換の印が <span class="mark m-new">新規</span> <span class="mark m-upd">更新あり</span> <span class="mark m-ng">md が無い</span> の資料の数。「要るものをまとめて変換（N 件）」の N と同じ</td></tr>
+    <tr><td>未記録</td><td>両方の表で、入れた印が <span class="mark m-wait">未確認</span> の数</td></tr>
+    <tr><td>入れた後に更新あり</td><td>両方の表で、入れた印が <span class="mark m-upd">入れた後に更新あり</span> の数</td></tr>
+    <tr><td>対象外</td><td>振り分けで対象外になったファイルの数（<a href="#sort">3</a> の④）。探さない場所・一時ファイルは数えない</td></tr>
+    <tr><td>ステップ ① 済み</td><td>フォルダを選んでいて、管理フォルダがある</td></tr>
+    <tr><td>ステップ ② 済み</td><td>要変換が 0</td></tr>
+    <tr><td>ステップ ③ 済み</td><td>要変換が 0 で、未記録＋入れた後に更新あり も 0。このとき「すべて NotebookLM に入っています」が出る。③ の「未記録 N 件」はこの合計</td></tr>
+    <tr><td>表に出る行</td><td>既定は「手を動かすもの」だけ: 変換の印が最新以外、または入れた印が未確認・入れた後に更新あり。それ以外は「N 件を隠しています」。「すべて表示」で全部</td></tr>
+    <tr><td>まとめて入れたにする（N 件）</td><td>表示中の行のうち、押せる行（md があり、まだ「入れた」でない）の数</td></tr>
+  </table>
+
+  <!-- ================= 7. 困ったとき ================= -->
+  <h2 id="trouble"><span class="no">7</span>困ったとき</h2>
+  <table>
+    <tr><th>出る文</th><th>原因</th><th>直し方</th></tr>
+    <tr><td>ファイルが壊れているか、xlsx ではありません</td><td>ZIP として読めない。同じシートを 2 回以上指す xlsx もこれ</td><td>Excel で開いて保存し直す</td></tr>
+    <tr><td>パスワード付きか古い形式の Excel です</td><td>パスワード付きの xlsx か xls</td><td>パスワードを外すか xlsx で保存し直す</td></tr>
+    <tr><td>大きすぎます（50MB まで）</td><td>50MB を超える資料</td><td>分けるか、要るシートだけを別の xlsx にする</td></tr>
+    <tr><td>文字コードが読めません: &lt;名前&gt;</td><td>html の meta の文字コードをブラウザが知らない</td><td>UTF-8 で保存し直す</td></tr>
+    <tr><td>書き込めません: &lt;理由&gt;</td><td>権限・パスが長すぎる・同じ名前が <code>_999</code> まで埋まっている など</td><td>理由を見て直し、「探し直す」</td></tr>
+    <tr><td>_index.json を書き込めません</td><td>書き込めない。まとめて変換を止める</td><td>原因を直して「探し直す」。書き終えた md は取り戻される</td></tr>
+    <tr><td>案件のフォルダに『00_管理』（または『管理』）のフォルダがありません</td><td>管理フォルダが無い</td><td>エクスプローラーで作ってから選び直す</td></tr>
+    <tr><td>ファイルが 5,000 件を超えたので、そこで探すのを打ち切りました</td><td>資料が多すぎる</td><td>案件のフォルダを小さく分けるか、古い資料を 99_アーカイブ へ</td></tr>
+  </table>
+  <p class="note">md も記録も、qa-box は消しません。<code>_index.json</code> に載っているのに元が無い資料は、表の下の「元が無い」に出ます。</p>
+</div>
+</body>
+</html>
