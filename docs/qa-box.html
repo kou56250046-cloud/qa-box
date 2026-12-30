@@ -360,11 +360,24 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
 .md .tablewrap { overflow-x: auto; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; }
 .md table { font-size: 13.5px; width: auto; min-width: 100%; }
 .md th { position: static; }
+/* 区切りの無い長い文字（URL・パス・長い ID）で横にはみ出さない。表はこれまでどおり枠の中で横に送る */
+.md, .qa-answer, .qa-id, .qa-ref { overflow-wrap: anywhere; }
+.md th, .md td { overflow-wrap: normal; }
+/* ときどき使う道具は畳む。見出しを summary の中に入れる */
+.qa-tools-fold > summary { flex-wrap: wrap; gap: 4px 12px; }
+.qa-tools-fold > summary h2 { display: inline; margin: 0; }
+.qa-tools-fold[open] > summary { margin-bottom: 10px; }
+#qa-list h2:focus { outline: none; }
+#qa-list h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 640px) {
   .qa-grid, .qa-edit { grid-template-columns: 1fr; }
   .qa-card { padding: 10px; }
   .qa-ops button { min-height: 44px; }
-  .area-tab { padding: 6px 14px; }
+  .area-tab { padding: 6px 14px; min-height: 44px; }
+  /* 指で押しやすく。入力欄は 16px 未満だと iOS が触れたときに拡大する */
+  .qa-chip, .qa-ref, #qa-tools button, #qa-import button, .qa-alias button, #qa-list .sec-head button { min-height: 44px; }
+  .qa-ref { padding: 0 6px; }
+  #qa-import textarea, #qa-tools textarea, .qa-edit textarea, .qa-edit input, .qa-edit select, .qa-inputs input { font-size: 16px; }
 }
 
 </style>
@@ -1935,7 +1948,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
 
   var RE = {
     fence: /^\s*(```|~~~)\s*([\w-]*)\s*$/,
-    heading: /^(#{1,6})\s+(.*?)\s*#*\s*$/,
+    heading: /^(#{1,6})\s+(.*)$/,   // 末尾の # と空白は headText で落とす（正規表現で落とすと空白の続く行で後戻りが爆発する）
     tableRow: /^\s*\|.*\|\s*$/,
     tableSep: /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/,
     list: /^(\s*)([-*+]|\d+[.)])\s+(.*)$/,
@@ -1943,6 +1956,16 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     hr: /^\s*([-*_])(\s*\1){2,}\s*$/
   };
   var MAX_COLS = 200;   // 表の列の上限（描くときに切る）
+  var MAX_ROWS = 500;   // 表の行の上限（描くときに切る）
+  var MAX_DEPTH = 20;   // 箇条書きの入れ子の上限（それより深い項目はこの深さに並べる）
+
+  /** 見出しの文: 末尾の空白と閉じの # を文字列の操作で落とす */
+  function headText(s) {
+    var t = s.trimEnd();
+    var k = t.length;
+    while (k > 0 && t[k - 1] === '#') k--;
+    return t.slice(0, k).trimEnd();
+  }
 
   function splitRow(line) {
     var s = line.trim().replace(/^\|/, '').replace(/\|$/, '');
@@ -1977,7 +2000,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
         continue;
       }
       if ((m = line.match(RE.heading))) {
-        blocks.push({ type: 'heading', level: m[1].length, text: m[2], line: start, end: start });
+        blocks.push({ type: 'heading', level: m[1].length, text: headText(m[2]), line: start, end: start });
         i++;
         continue;
       }
@@ -2031,7 +2054,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     var stack = [root];
     flat.forEach(function (it) {
       var node = { indent: it.indent, ordered: it.ordered, num: it.num, text: it.text, check: it.check, line: it.line, children: [] };
-      while (stack.length > 1 && it.indent <= stack[stack.length - 1].indent) stack.pop();
+      while (stack.length > 1 && (it.indent <= stack[stack.length - 1].indent || stack.length > MAX_DEPTH)) stack.pop();
       stack[stack.length - 1].children.push(node);
       stack.push(node);
     });
@@ -2098,7 +2121,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
       tr.appendChild(th);
     }
     thead.appendChild(tr);
-    b.rows.forEach(function (r) {
+    b.rows.slice(0, MAX_ROWS).forEach(function (r) {
       var row = el('tr');
       for (var c2 = 0; c2 < n; c2++) {
         var td = el('td'), cell = inl(r[c2] || '', el('div', 'cell'));
@@ -2113,6 +2136,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     t.appendChild(tbody);
     var wrap = el('div', 'tablewrap');
     wrap.appendChild(t);
+    if (b.rows.length > MAX_ROWS) wrap.appendChild(el('p', 'muted small', '表が長いので ' + MAX_ROWS + ' 行まで出しています（残り ' + (b.rows.length - MAX_ROWS) + ' 行）'));
     return wrap;
   }
 
@@ -2136,7 +2160,8 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     };
     blocks.forEach(function (b) {
       var node = null;
-      if (b.type === 'heading') node = inl(b.text, el('h' + Math.min(6, b.level + 1)));
+      // 回答の見出しは h3 から（画面の節の h2・道具の h3 より下に置く）
+      if (b.type === 'heading') node = inl(b.text, el('h' + Math.min(6, b.level + 2)));
       else if (b.type === 'para') node = inl(b.text, el('p'));
       else if (b.type === 'quote') node = inl(b.text, el('blockquote'));
       else if (b.type === 'hr') node = el('hr');
@@ -2250,26 +2275,51 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
   }
   function pad3(n) { var s = String(n); while (s.length < 3) s = '0' + s; return s; }
 
-  /** ```markdown の囲みを外す。囲みが複数あれば中身をつなぐ（囲みの外の前置き・後書きは捨てる）。囲みが無ければ全文 */
+  var FENCE_RE = /^\s*(`{3,}|~{3,})\s*([\w-]*)\s*$/;
+  /** i 行目から先の、最初の空でない行がブロックの始まり（「## 」）か */
+  function nextIsHead(lines, i) {
+    for (; i < lines.length; i++) if (lines[i].trim()) return /^\s*##(?!#)\s/.test(lines[i]);
+    return false;
+  }
+
+  /**
+   * ```markdown の囲みを外す。囲みが複数あれば中身をつなぐ（囲みの外の前置き・後書きは捨てる）。囲みが無ければ全文。
+   * 言語名なしの ``` は外側の閉じか内側のコードの開きか見分けられない。閉じたと見た後に文が続き、次に言語名なしの ``` が来て、
+   * その次が「## 」で始まらなければ、内側のコードだったとして中身ごと戻す（回答の中のコードを黙って捨てない）
+   */
   function unwrap(text) {
     var t = String(text == null ? '' : text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     if (!/^\s*##\s/m.test(t)) return t;
-    var out = [];
+    var lines = t.split('\n'), out = [];
     var outer = null, inner = 0, found = false;
-    t.split('\n').forEach(function (line) {
-      var m = line.match(/^\s*(`{3,}|~{3,})\s*([\w-]*)\s*$/);
+    var closed = null;   // 外側を閉じたと見た囲み { fence, line, pending: [その後の行] }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i], m = line.match(FENCE_RE);
       if (!outer) {
-        if (m && (m[2] === '' || /^(markdown|md)$/i.test(m[2]))) { outer = m[1]; inner = 0; found = true; return; }
+        if (m && (m[2] === '' || /^(markdown|md)$/i.test(m[2]))) {
+          if (closed && m[2] === '' && m[1][0] === closed.fence[0] && closed.pending.some(function (l) { return l.trim(); }) && !nextIsHead(lines, i + 1)) {
+            out.push(closed.line);
+            out.push.apply(out, closed.pending);
+            out.push(line);
+            outer = closed.fence;
+            inner = 0;
+            closed = null;
+            continue;
+          }
+          outer = m[1]; inner = 0; found = true; closed = null;
+          continue;
+        }
         if (!found) out.push(line);
-        return;
+        else if (closed) closed.pending.push(line);
+        continue;
       }
       if (m && m[1][0] === outer[0]) {
         if (m[2]) inner++;
         else if (inner > 0) inner--;
-        else if (m[1].length >= outer.length) { outer = null; return; }
+        else if (m[1].length >= outer.length) { closed = { fence: outer, line: line, pending: [] }; outer = null; continue; }
       }
       out.push(line);
-    });
+    }
     if (!found) return t;
     return out.join('\n');
   }
@@ -2484,7 +2534,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     opt = opt || {};
     var res = P().read(text);
     var at = nowIso(opt.now);
-    var taken = [], seen = {}, seenQ = {}, byQ = {};
+    var taken = [], seen = {}, seenQ = {}, byQ = {}, hit = {};
     // まとめた項目も含めて引く
     db.items.forEach(function (it) { var k = P().qkey(it.question); if (!has(byQ, k)) byQ[k] = it.id; });
     var entries = res.ok.map(function (b) {
@@ -2500,7 +2550,13 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
       var cur = id ? find(db, id) : null;
       var matched = cur ? 'id' : null;
       if (!cur && has(byQ, qk)) { cur = find(db, byQ[qk]); matched = 'question'; }
+      // 同じ項目に 2 回当たったら、2 つ目は取り込まない（下見は元の項目を基準にしているので、続けて重ねると結果がずれる）
+      if (cur && has(hit, cur.id)) {
+        warnings.push(cur.id + ' はこの貼り付けの中ですでに更新するので、2 つ目は取り込みません。別の質問なら「新規として追加」にしてください');
+        return { block: b, action: 'dup', id: cur.id, warnings: warnings, question: cur.question, matched: 'paste' };
+      }
       if (cur) {
+        hit[cur.id] = 1;
         seenQ[qk] = cur.id;
         var alias = cur.mergedInto ? cur.id + ' は ' + cur.mergedInto + ' の言い換えです' : '';
         var r = mergeInto(clone(cur), b, at);
@@ -2582,7 +2638,8 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
   /** 消す。代表を消すと、その言い換えはまとめが外れて単独に戻る。lastId は下げない */
   function remove(db, id, opt) {
     var i = -1;
-    for (var k = 0; k < db.items.length; k++) if (db.items[k].id === id) i = k;
+    // find と同じく最初の一致を消す
+    for (var k = 0; k < db.items.length; k++) if (db.items[k].id === id) { i = k; break; }
     if (i < 0) return false;
     var at = nowIso(opt && opt.now);
     db.lastId = Math.max(db.lastId || 0, idNum(id));
@@ -2601,6 +2658,13 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
   function aliasesOf(db, id) {
     return db.items.filter(function (x) { return x.mergedInto === id; }).sort(byId);
   }
+  /** 代表 id → 言い換えの一覧（番号の順）。全件を 1 回だけなめる（一覧の描画と絞り込みで項目ごとに aliasesOf を呼ばない） */
+  function aliasIndex(db) {
+    var idx = Object.create(null);
+    db.items.forEach(function (x) { if (x.mergedInto) (idx[x.mergedInto] = idx[x.mergedInto] || []).push(x); });
+    Object.keys(idx).forEach(function (k) { idx[k].sort(byId); });
+    return { of: function (id) { return idx[id] || []; } };
+  }
   function byId(a, b) { return idNum(a.id) - idNum(b.id); }
   function low(s) { return String(s || '').normalize('NFKC').toLowerCase(); }
 
@@ -2614,10 +2678,11 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     // 入力は小文字でも受ける（ISS-12 → ISS-012）
     var refIn = f.ref ? String(f.ref).normalize('NFKC').trim().toUpperCase() : '';
     var ref = refIn ? (refsOf(refIn)[0] || refIn) : '';
+    var ai = aliasIndex(db);
     return db.items.filter(function (it) {
       if (it.mergedInto) return false;
       if (f.status && it.status !== f.status) return false;
-      var al = aliasesOf(db, it.id);
+      var al = ai.of(it.id);
       if (ref) {
         var refs = it.refs.slice();
         al.forEach(function (a) { refs = refs.concat(a.refs); });
@@ -2667,7 +2732,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     if (typeof d.version !== 'number') throw new Error('qa-box の Q&A のファイルではありません');
     if (d.version > VERSION) throw new Error('新しい版のファイルです（version ' + d.version + '）。qa-box を新しくしてください');
     if (d.version < VERSION) throw new Error('古い版のファイルです（version ' + d.version + '）。読めません');
-    var fixes = [], ids = {}, lastId = typeof d.lastId === 'number' && d.lastId > 0 ? Math.floor(d.lastId) : 0;
+    var fixes = [], ids = Object.create(null), lastId = typeof d.lastId === 'number' && d.lastId > 0 ? Math.floor(d.lastId) : 0;
     var items = d.items.map(function (x, i) {
       if (!x || typeof x !== 'object' || typeof x.id !== 'string' || typeof x.question !== 'string') throw new Error((i + 1) + ' 件目の形が違います（番号か質問がありません）');
       if (has(ids, x.id)) throw new Error(x.id + ' が 2 回あります');
@@ -3019,7 +3084,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     VERSION: VERSION, PREV_MAX: PREV_MAX, HIST_MAX: HIST_MAX, INPUT_MAX: INPUT_MAX, PASTE_MAX: PASTE_MAX, QA_MAX: QA_MAX,
     ASK_STATES: ASK_STATES, REASK_STATE: REASK_STATE, EDIT_FIELDS: EDIT_FIELDS, LABEL: LABEL, STATE_NOTE: STATE_NOTE, KIND_NOTE: KIND_NOTE, PROMPT: PROMPT,
     empty: empty, find: find, nextId: nextId, idNum: idNum, refsOf: refsOf, plan: plan, apply: apply, edit: edit, editAnswer: editAnswer, remove: remove,
-    aliasesOf: aliasesOf, filter: filter, counts: counts, byKind: byKind, toJson: toJson, fromJson: fromJson,
+    aliasesOf: aliasesOf, aliasIndex: aliasIndex, filter: filter, counts: counts, byKind: byKind, toJson: toJson, fromJson: fromJson,
     MERGE_PROMPT: MERGE_PROMPT, mergeRequest: mergeRequest, readGroups: readGroups, planMerge: planMerge, applyMerge: applyMerge, unmerge: unmerge,
     askList: askList, askText: askText, reaskList: reaskList, reaskText: reaskText, reaskManyText: reaskManyText, diffLines: diffLines,
     demote: demote, exportName: exportName, exportMd: exportMd, oneLine: oneLine
@@ -3042,9 +3107,13 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
   var BACKUP_GAP = 10 * 60 * 1000, BACKUP_KEEP = 30;
   var BACKUP_RE = /^qa_\d{8}-\d{6}\.json$/;
   var STATE_CLASS = { '確認済み': 's-ok', '要確認': 's-ask', '回答が怪しい': 's-doubt', '資料に無い': 's-none' };
+  var LIST_STEP = 100;          // 一覧に一度に出す件数（「もっと見る」で足す）
+  var SEARCH_WAIT = 120;        // 検索・ID の欄に打ってから一覧を描き直すまで（ms）
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
   var Q = null;   // Q&A の状態。フォルダを開き直すと作り直す
   var C = null;   // 最後に受け取った ctx
+  var listTimer = 0;   // 検索の欄の待ち
 
   function fresh() {
     return {
@@ -3059,12 +3128,15 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
       parts: null,              // 2 通以上に分けた文 { title, list }
       f: { text: '', status: '', ref: '' },
       open: {},                 // details の開閉（描き直しで失わない）。key → 開いているか
-      editing: '', confirmDelete: ''
+      editing: '', confirmDelete: '',
+      draft: null,              // 「直す」の入力中の値 { id, v: { key: 値 } }（描き直しで失わない）
+      focusTo: '',              // 次の描き直しの後にフォーカスを置く要素（CSS の選び方）
+      limit: LIST_STEP          // 一覧に出す件数
     };
   }
   Q = fresh();
 
-  function reset() { Q = fresh(); }
+  function reset() { clearTimeout(listTimer); Q = fresh(); }
   function canChange() { return Q.loaded && !Q.error && !Q.blocked && !Q.exporting; }
   function h(t, a, k) { return C.h(t, a, k); }
   function render() { if (C) C.render(); }
@@ -3210,12 +3282,17 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     if (Q.planRev !== Q.rev) { Q.plan = null; C.toast('Q&A が変わったので、下見をやり直してください', true); render(); return; }
     var asNew = Object.keys(Q.asNew).filter(function (k) { return Q.asNew[k]; }).map(Number);
     var done = null, pl = Q.plan;
-    change(function (db) { done = Qa.apply(db, pl, { asNew: asNew }); return done.added.length + done.updated.length > 0; });
+    // 下見と貼った文は change の描き直しの前に片付ける（描き直しを 2 回しない）
+    var changed = change(function (db) {
+      done = Qa.apply(db, pl, { asNew: asNew });
+      if (done.added.length + done.updated.length === 0) return false;
+      Q.plan = null;
+      Q.paste = '';
+      return true;
+    });
     if (!done) return;
-    Q.plan = null;
-    Q.paste = '';
     C.toast('取り込みました: 追加 ' + done.added.length + ' 件・更新 ' + done.updated.length + ' 件・取り込まない ' + done.skipped.length + ' 件');
-    render();
+    if (!changed) { Q.plan = null; Q.paste = ''; render(); }
   }
 
   function mergePreview() {
@@ -3232,12 +3309,14 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     if (!Q.groups) return;
     if (Q.mergeRev !== Q.rev) { Q.groups = null; C.toast('Q&A が変わったので、下見をやり直してください', true); render(); return; }
     var pl = Qa.planMerge(Q.db, Q.groups, Q.checked), n = 0;
-    change(function (db) { n = Qa.applyMerge(db, pl); return n > 0; });
-    if (!n) return;
-    Q.groups = null;
-    Q.mergePaste = '';
-    C.toast(n + ' 件を言い換えとしてまとめました');
-    render();
+    change(function (db) {
+      n = Qa.applyMerge(db, pl);
+      if (!n) return false;
+      Q.groups = null;
+      Q.mergePaste = '';
+      return true;
+    });
+    if (n) C.toast(n + ' 件を言い換えとしてまとめました');
   }
 
   async function writeExport() {
@@ -3260,14 +3339,34 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
 
   // ---------- 描画 ----------
 
-  /** 開閉を覚える details。kids の先頭は summary。def は初めて出すときに開くか */
+  /**
+   * 開閉を覚える details。kids の先頭は summary。def は初めて出すときに開くか。
+   * kids の 2 つ目が関数なら、中身は開いたときに作る（閉じた前の版・履歴・言い換えを毎回組まない）
+   */
   function fold(key, cls, kids, def) {
-    var open = Object.prototype.hasOwnProperty.call(Q.open, key) ? Q.open[key] : !!def;
-    var d = h('details', { class: cls || null, open: open, 'data-key': key }, kids);
-    d.addEventListener('toggle', function () { Q.open[key] = d.open; });
+    var open = has(Q.open, key) ? Q.open[key] : !!def;
+    var lazy = typeof kids[1] === 'function' ? kids[1] : null;
+    var d = h('details', { class: cls || null, open: open, 'data-key': key }, lazy ? [kids[0]] : kids);
+    var built = !lazy;
+    var build = function () {
+      if (built) return;
+      built = true;
+      [].concat(lazy()).forEach(function (k) { if (k) d.appendChild(k); });
+    };
+    if (open) build();
+    d.addEventListener('toggle', function () {
+      if (d.open) build();
+      // 作ったときの開閉で届く toggle は記録しない（記録すると既定が最初の値で固まる）
+      if (!has(Q.open, key) && d.open === !!def) return;
+      Q.open[key] = d.open;
+    });
     return d;
   }
-  function mark(state) { return h('span', { class: 'mark qa-mark ' + (STATE_CLASS[state] || ''), text: state }); }
+  function mark(state) { return h('span', { class: 'mark qa-mark ' + (has(STATE_CLASS, state) ? STATE_CLASS[state] : ''), text: state }); }
+  /** 回答の md を描く。描けない回答（壊れた入れ子など）は生の文字で出し、画面全体を止めない */
+  function mdBox(text) {
+    try { return Md.render(text); } catch (e) { return h('pre', { class: 'qa-pre', text: text }); }
+  }
   function warnList(list) { return list.length ? h('ul', { class: 'qa-warn small' }, list.map(function (w) { return h('li', { text: w }); })) : null; }
   function textarea(id, value, label, rows, oninput) {
     var t = h('textarea', { id: id, rows: String(rows || 6), 'aria-label': label, spellcheck: 'false', disabled: !canChange() });
@@ -3275,13 +3374,30 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     t.addEventListener('input', function () { oninput(t.value); });
     return t;
   }
-  /** 描き直した後に、入力欄へフォーカスと文字の位置を戻す */
-  function refocus(id) {
-    var el = document.getElementById(id);
-    if (!el) return;
-    el.focus();
-    try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* 選べない欄 */ }
+  /** 検索・ID の欄に打ったら、少し待って一覧の節だけを差し替える（欄は作り直さない。日本語の変換を切らない） */
+  function later() {
+    clearTimeout(listTimer);
+    listTimer = setTimeout(updateList, SEARCH_WAIT);
   }
+  function updateList() {
+    listTimer = 0;
+    var old = document.getElementById('qa-list');
+    if (!old || !C || !Q.loaded || Q.error || !Q.db) return;
+    Q.limit = LIST_STEP;
+    old.parentNode.replaceChild(listSection(Qa.filter(Q.db, {})), old);
+    var clr = document.getElementById('qa-clear');
+    if (clr) clr.hidden = !(Q.f.text || Q.f.ref || Q.f.status);
+  }
+  /** 描き直しの後に、決めておいた要素へフォーカスを置く（app.js の render が呼ぶ）。置いたら true */
+  function afterRender() {
+    var sel = Q.focusTo;
+    Q.focusTo = '';
+    var el = sel ? document.querySelector(sel) : null;
+    if (!el) return false;
+    el.focus();
+    return true;
+  }
+  function cardSel(id) { return 'article.qa-card[data-id="' + CSS.escape(id) + '"]'; }
 
   function statusSection() {
     var kids = [];
@@ -3325,12 +3441,15 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
           h('thead', null, [h('tr', null, ['番号', '扱い', '種類・状態', '質問', '知らせ'].map(function (t) { return h('th', { scope: 'col', text: t }); }))]),
           h('tbody', null, pl.entries.map(function (e, i) {
             var canNew = e.action === 'update' || e.action === 'dup';
-            return h('tr', null, [
+            // 「更新」は回答がどう変わるかを畳んで見せる
+            var cur = e.action === 'update' && !Q.asNew[i] ? Qa.find(db, e.id) : null;
+            var diff = cur && cur.answer !== e.block.answer ? fold('pd:' + i + ':' + e.id, 'qa-fold', [h('summary', { class: 'small', text: '回答の差分' }), function () { return diffBox(cur.answer, e.block.answer); }]) : null;
+            return h('tr', { 'data-rel': 'p' + i }, [
               h('td', { text: e.id }),
               h('td', null, [h('span', { class: 'qa-act a-' + e.action, text: Q.asNew[i] ? '新規として追加' : ACTION_LABEL[e.action] }),
-                canNew ? h('label', { class: 'small qa-asnew' }, [h('input', { type: 'checkbox', checked: !!Q.asNew[i], onchange: function (ev) { Q.asNew[i] = ev.target.checked; render(); } }), ' 新規として追加']) : null]),
+                canNew ? h('label', { class: 'small qa-asnew' }, [h('input', { type: 'checkbox', 'data-op': 'asnew', checked: !!Q.asNew[i], onchange: function (ev) { Q.asNew[i] = ev.target.checked; render(); } }), ' 新規として追加']) : null]),
               h('td', null, [h('div', { class: 'small', text: e.block.fields.kind }), mark(e.block.fields.status)]),
-              h('td', { class: 'qa-q', text: Qa.oneLine(e.block.question, 120) }),
+              h('td', { class: 'qa-q' }, [h('div', { text: Qa.oneLine(e.block.question, 120) }), diff]),
               h('td', null, [warnList(e.warnings)])
             ]);
           }))
@@ -3376,8 +3495,8 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
       var pl = Qa.planMerge(db, Q.groups, Q.checked);
       var q = function (id) { var it = Qa.find(db, id); return it ? Qa.oneLine(it.question, 80) : '（無い番号）'; };
       kids.push(h('ul', { class: 'qa-groups' }, pl.map(function (p, i) {
-        return h('li', { class: p.ok ? '' : 'is-ng' }, [
-          h('label', null, [h('input', { type: 'checkbox', checked: p.checked, disabled: !p.ok, 'aria-label': (i + 1) + ' 組目をまとめる', onchange: function (ev) { Q.checked[i] = ev.target.checked; render(); } }),
+        return h('li', { class: p.ok ? '' : 'is-ng', 'data-rel': 'g' + i }, [
+          h('label', null, [h('input', { type: 'checkbox', 'data-op': 'check', checked: p.checked, disabled: !p.ok, 'aria-label': (i + 1) + ' 組目をまとめる', onchange: function (ev) { Q.checked[i] = ev.target.checked; render(); } }),
             h('b', { text: ' 代表 ' + p.rep }), h('span', { text: ' ' + q(p.rep) })]),
           h('ul', null, p.members.map(function (m) { return h('li', null, [h('b', { text: m + ' ' }), h('span', { text: q(m) })]); })),
           warnList(p.warnings)
@@ -3394,7 +3513,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     return h('div', { class: 'qa-box' }, [
       h('h3', { text: '人に聞くこと' }),
       fold('ask', 'qa-ask', [
-        h('summary', { text: '人に聞くこと ' + list.length + ' 件（要確認・資料に無い）' }),
+        h('summary', { text: '一覧 ' + list.length + ' 件（要確認・資料に無い）' }),
         list.length ? h('pre', { class: 'qa-pre', text: body }) : h('p', { class: 'muted small', text: '人に聞くことはありません' })
       ]),
       h('div', { class: 'row' }, [h('button', { text: '人に聞くことをコピー', onclick: function () {
@@ -3425,24 +3544,31 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     ]);
   }
 
+  /** ときどき使う道具（まとめ・人に聞くこと・聞き直し・Q&A 集）。既定は畳んで、毎回使う一覧を上に寄せる */
   function toolsSection() {
-    return h('section', { id: 'qa-tools' }, [
-      h('div', { class: 'sec-head' }, [h('h2', { text: 'NotebookLM・人とのやりとり' })]),
+    var ask = Qa.askList(Q.db).length, reask = Qa.reaskList(Q.db).length;
+    return h('section', { id: 'qa-tools' }, [fold('tools', 'qa-tools-fold', [
+      h('summary', null, [h('h2', { text: 'NotebookLM・人とのやりとり' }),
+        h('span', { class: 'small muted', text: 'まとめ・人に聞くこと ' + ask + ' 件・聞き直し ' + reask + ' 件・Q&A 集' })]),
       partsBox(),
       h('div', { class: 'qa-grid' }, [mergeBox(), askBox(), reaskBox(), exportBox()])
-    ]);
+    ], !!(Q.parts || Q.groups))]);
   }
 
   function filterSection(all) {
     var c = Qa.counts(all);
     var btn = function (st, label, n) {
       var on = Q.f.status === st;
-      return h('button', { class: 'small qa-chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', text: label + ' ' + n, onclick: function () { Q.f.status = st; render(); } });
+      return h('button', { class: 'small qa-chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', text: label + ' ' + n, onclick: function () { Q.f.status = st; Q.limit = LIST_STEP; render(); } });
     };
     var input = function (id, key, label, ph) {
       var el = h('input', { id: id, type: 'search', 'aria-label': label, placeholder: ph });
+      var composing = false;
       el.value = Q.f[key];
-      el.addEventListener('input', function () { Q.f[key] = el.value; render(); refocus(id); });
+      // 変換中は一覧を描き直さない。確定してから描く
+      el.addEventListener('compositionstart', function () { composing = true; });
+      el.addEventListener('compositionend', function () { composing = false; Q.f[key] = el.value; later(); });
+      el.addEventListener('input', function (ev) { Q.f[key] = el.value; if (composing || ev.isComposing) return; later(); });
       return el;
     };
     return h('section', { id: 'qa-filter' }, [
@@ -3450,7 +3576,8 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
       h('div', { class: 'row qa-inputs' }, [
         input('qa-search', 'text', '検索', '検索（質問・回答・根拠・メモ）'),
         input('qa-ref', 'ref', '関係する ID で絞り込む', 'ID（例 ISS-012）'),
-        Q.f.text || Q.f.ref || Q.f.status ? h('button', { class: 'small quiet', text: '絞り込みを外す', onclick: function () { Q.f = { text: '', status: '', ref: '' }; render(); } }) : null
+        // 欄に打っても節を作り直さないので、ボタンは常に作って hidden で出し分ける
+        h('button', { id: 'qa-clear', class: 'small quiet', text: '絞り込みを外す', hidden: !(Q.f.text || Q.f.ref || Q.f.status), onclick: function () { Q.f = { text: '', status: '', ref: '' }; Q.limit = LIST_STEP; render(); } })
       ])
     ]);
   }
@@ -3461,108 +3588,167 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     }));
   }
 
+  function endEdit(id) {
+    Q.editing = '';
+    Q.draft = null;
+    Q.focusTo = cardSel(id) + ' button[data-op="edit"]';
+  }
+
   function editForm(it) {
     var fields = {};
+    // 入力中の値は Q.draft に持つ（ほかの操作で描き直しても消さない）
+    if (!Q.draft || Q.draft.id !== it.id) Q.draft = { id: it.id, v: {} };
+    var dv = Q.draft.v;
+    var keep = function (key, el) {
+      el.value = has(dv, key) ? dv[key] : it[key];
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () { dv[key] = el.value; });
+      fields[key] = el;
+      return el;
+    };
     var sel = function (key, opts) {
-      var s = h('select', { 'aria-label': Qa.LABEL[key] }, opts.map(function (o) { return h('option', { value: o, text: o }); }));
-      s.value = it[key];
-      fields[key] = s;
+      var s = keep(key, h('select', { 'aria-label': Qa.LABEL[key] }, opts.map(function (o) { return h('option', { value: o, text: o }); })));
       return h('label', { class: 'qa-field' }, [h('span', { text: Qa.LABEL[key] }), s]);
     };
     var txt = function (key, rows) {
-      var t = h(rows ? 'textarea' : 'input', rows ? { rows: String(rows), 'aria-label': Qa.LABEL[key] } : { type: 'text', 'aria-label': Qa.LABEL[key] });
-      t.value = it[key];
-      fields[key] = t;
+      var t = keep(key, h(rows ? 'textarea' : 'input', rows ? { rows: String(rows), 'aria-label': Qa.LABEL[key] } : { type: 'text', 'aria-label': Qa.LABEL[key] }));
       return h('label', { class: 'qa-field' + (rows ? ' wide' : '') }, [h('span', { text: Qa.LABEL[key] }), t]);
     };
     return h('div', { class: 'qa-edit' }, [
       sel('kind', QP.KINDS.concat([QP.OTHER])), sel('status', QP.STATES), txt('source'), txt('reason'), txt('note', 3), txt('answer', 8),
       h('div', { class: 'row' }, [
-        h('button', { class: 'primary small', text: '保存', disabled: !canChange(), onclick: function () {
+        h('button', { class: 'primary small', text: '保存', 'data-op': 'save', disabled: !canChange(), onclick: function () {
           var id = it.id;
-          change(function (db) {
+          var changed = change(function (db) {
             var n = 0;
             Qa.EDIT_FIELDS.forEach(function (k) { if (Qa.edit(db, id, k, fields[k].value)) n++; });
             if (Qa.editAnswer(db, id, fields.answer.value)) n++;
-            Q.editing = '';
+            endEdit(id);
             return n > 0;
           });
-          Q.editing = '';
-          render();
+          if (!changed) { endEdit(id); render(); }
         } }),
-        h('button', { class: 'small', text: 'やめる', onclick: function () { Q.editing = ''; render(); } })
+        h('button', { class: 'small', text: 'やめる', 'data-op': 'cancel-edit', onclick: function () { endEdit(it.id); render(); } })
       ])
     ]);
   }
 
-  function card(it) {
-    var db = Q.db, al = Qa.aliasesOf(db, it.id);
+  function card(it, ai) {
+    var al = ai.of(it.id);
     var kids = [
       h('div', { class: 'qa-card-head' }, [h('span', { class: 'qa-id', text: it.id }), mark(it.status), it.edited.status ? h('span', { class: 'small muted', text: '（手で直した）' }) : null]),
       h('div', { class: 'qa-question', text: it.question })
     ];
     if (Q.editing === it.id) kids.push(editForm(it));
     else {
-      kids.push(h('div', { class: 'qa-answer' }, [Md.render(it.answer)]));
+      kids.push(h('div', { class: 'qa-answer' }, [mdBox(it.answer)]));
       var meta = [];
       if (it.source) meta.push(h('div', null, [h('span', { class: 'qa-k', text: '根拠' }), h('span', { text: it.source })]));
       if (it.reason) meta.push(h('div', null, [h('span', { class: 'qa-k', text: '理由' }), h('span', { text: it.reason })]));
       var refs = it.refs.slice();
       al.forEach(function (a) { a.refs.forEach(function (r) { if (refs.indexOf(r) < 0) refs.push(r); }); });
       if (refs.length) meta.push(h('div', null, [h('span', { class: 'qa-k', text: '関係' })].concat(refs.map(function (r) {
-        return h('button', { class: 'link qa-ref', text: r, 'aria-label': r + ' で絞り込む', onclick: function () { Q.f.ref = r; render(); } });
+        return h('button', { class: 'link qa-ref', text: r, 'data-op': 'ref:' + r, 'aria-label': r + ' で絞り込む', onclick: function () {
+          Q.f.ref = r;
+          Q.limit = LIST_STEP;
+          Q.focusTo = '#qa-reftag';
+          render();
+        } });
       }))));
       if (it.note) meta.push(h('div', { class: 'qa-note' }, [h('span', { class: 'qa-k', text: '人のメモ' }), h('span', { text: it.note })]));
       if (meta.length) kids.push(h('div', { class: 'qa-meta small' }, meta));
     }
+    // 言い換え・前の版・履歴の中身は開いたときに作る
     if (al.length) {
-      kids.push(fold('al:' + it.id, 'qa-fold', [h('summary', { text: '言い換え ' + al.length + ' 件' })].concat(al.map(function (a) {
-        return h('div', { class: 'qa-alias' }, [
-          h('div', { class: 'qa-card-head' }, [h('span', { class: 'qa-id', text: a.id }), mark(a.status),
-            h('button', { class: 'small', text: 'まとめを外す', disabled: !canChange(), 'aria-label': a.id + ' のまとめを外す', onclick: function () { change(function (db) { return Qa.unmerge(db, a.id); }); } })]),
-          h('div', { class: 'qa-question', text: a.question }),
-          h('div', { class: 'qa-answer' }, [Md.render(a.answer)])
-        ]);
-      }))));
+      kids.push(fold('al:' + it.id, 'qa-fold', [h('summary', { text: '言い換え ' + al.length + ' 件' }), function () {
+        return al.map(function (a) {
+          return h('div', { class: 'qa-alias' }, [
+            h('div', { class: 'qa-card-head' }, [h('span', { class: 'qa-id', text: a.id }), mark(a.status),
+              h('button', { class: 'small', text: 'まとめを外す', 'data-op': 'unmerge:' + a.id, disabled: !canChange(), 'aria-label': a.id + ' のまとめを外す', onclick: function () { change(function (db) { return Qa.unmerge(db, a.id); }); } })]),
+            h('div', { class: 'qa-question', text: a.question }),
+            h('div', { class: 'qa-answer' }, [mdBox(a.answer)])
+          ]);
+        });
+      }]));
     }
     if (it.prevAnswers.length) {
-      var cur = it.answer;
-      kids.push(fold('prev:' + it.id, 'qa-fold', [h('summary', { text: '前の版 ' + it.prevAnswers.length + ' 件' })].concat(it.prevAnswers.map(function (p, i) {
-        var next = i === 0 ? cur : it.prevAnswers[i - 1].answer;
-        return h('div', { class: 'qa-prev' }, [h('div', { class: 'small muted', text: (p.replacedAt ? p.replacedAt.slice(0, 16).replace('T', ' ') : '') + ' に置き換えた版（− 前 ／ ＋ 後）' }), diffBox(p.answer, next)]);
-      }))));
+      kids.push(fold('prev:' + it.id, 'qa-fold', [h('summary', { text: '前の版 ' + it.prevAnswers.length + ' 件' }), function () {
+        return it.prevAnswers.map(function (p, i) {
+          var next = i === 0 ? it.answer : it.prevAnswers[i - 1].answer;
+          return h('div', { class: 'qa-prev' }, [h('div', { class: 'small muted', text: (p.replacedAt ? p.replacedAt.slice(0, 16).replace('T', ' ') : '') + ' に置き換えた版（− 前 ／ ＋ 後）' }), diffBox(p.answer, next)]);
+        });
+      }]));
     }
-    kids.push(fold('hist:' + it.id, 'qa-fold', [h('summary', { text: '履歴 ' + it.history.length + ' 件' }),
-      h('ul', { class: 'small qa-hist' }, it.history.slice(-50).reverse().map(function (x) {
+    kids.push(fold('hist:' + it.id, 'qa-fold', [h('summary', { text: '履歴 ' + it.history.length + ' 件' }), function () {
+      return h('ul', { class: 'small qa-hist' }, it.history.slice(-50).reverse().map(function (x) {
         return h('li', { text: x.at.slice(0, 16).replace('T', ' ') + '　' + x.field + (x.from || x.to ? ': ' + Qa.oneLine(x.from, 40) + ' → ' + Qa.oneLine(x.to, 40) : '') });
-      }))]));
+      }));
+    }]));
     var ops = [
-      h('button', { class: 'small', text: '直す', disabled: !canChange(), 'aria-label': it.id + ' を直す', onclick: function () { Q.editing = it.id; Q.confirmDelete = ''; render(); } }),
-      h('button', { class: 'small', text: '聞き直しの文をコピー', 'aria-label': it.id + ' の聞き直しの文をコピー', onclick: function () { C.copyText(Qa.reaskText(it), it.id + ' の聞き直しの文'); } }),
-      h('button', { class: 'small quiet', text: '削除', disabled: !canChange(), 'aria-label': it.id + ' を削除', onclick: function () { Q.confirmDelete = it.id; render(); } })
+      h('button', { class: 'small', text: '直す', 'data-op': 'edit', disabled: !canChange(), 'aria-label': it.id + ' を直す', onclick: function () {
+        Q.editing = it.id;
+        Q.draft = null;
+        Q.confirmDelete = '';
+        Q.focusTo = cardSel(it.id) + ' .qa-edit select';
+        render();
+      } }),
+      h('button', { class: 'small', text: '聞き直しの文をコピー', 'data-op': 'reask', 'aria-label': it.id + ' の聞き直しの文をコピー', onclick: function () { C.copyText(Qa.reaskText(it), it.id + ' の聞き直しの文'); } }),
+      h('button', { class: 'small quiet', text: '削除', 'data-op': 'del', disabled: !canChange(), 'aria-label': it.id + ' を削除', onclick: function () {
+        Q.confirmDelete = it.id;
+        Q.focusTo = cardSel(it.id) + ' button[data-op="cancel-del"]';
+        render();
+      } })
     ];
     if (Q.confirmDelete === it.id) {
       ops = [h('div', { class: 'qa-confirm', role: 'group', 'aria-label': '削除の確認' }, [
         h('span', { text: it.id + ' を消します。' + (al.length ? '言い換え ' + al.length + ' 件はまとめが外れて単独に戻ります。' : '') + '消した Q&A は控えからしか戻せません' }),
-        h('button', { class: 'small danger', text: '消す', disabled: !canChange(), onclick: function () { Q.confirmDelete = ''; change(function (db) { return Qa.remove(db, it.id); }); C.toast(it.id + ' を消しました'); } }),
-        h('button', { class: 'small', text: 'やめる', onclick: function () { Q.confirmDelete = ''; render(); } })
+        h('button', { class: 'small danger', text: '消す', 'data-op': 'do-del', disabled: !canChange(), onclick: function () {
+          Q.confirmDelete = '';
+          Q.focusTo = '#qa-list h2';
+          if (change(function (db) { return Qa.remove(db, it.id); })) C.toast(it.id + ' を消しました');
+        } }),
+        h('button', { class: 'small', text: 'やめる', 'data-op': 'cancel-del', onclick: function () {
+          Q.confirmDelete = '';
+          Q.focusTo = cardSel(it.id) + ' button[data-op="del"]';
+          render();
+        } })
       ])];
     }
     kids.push(h('div', { class: 'qa-ops' }, ops));
-    return h('article', { class: 'qa-card', 'data-id': it.id }, kids);
+    return h('article', { class: 'qa-card', 'data-id': it.id, 'data-rel': it.id }, kids);
   }
 
   function listSection(all) {
     var list = Qa.filter(Q.db, Q.f);
-    var kids = [h('div', { class: 'sec-head' }, [h('h2', { text: '種類別の Q&A' }), h('span', { class: 'count', text: list.length + ' / ' + all.length + ' 件' })])];
+    // 直している項目は、絞り込みで外れても出し続ける（入力中の値を消さない）
+    if (Q.editing && !list.some(function (x) { return x.id === Q.editing; })) {
+      var ed = Qa.find(Q.db, Q.editing);
+      if (ed && !ed.mergedInto) list = list.concat([ed]);
+    }
+    var ai = Qa.aliasIndex(Q.db);
+    var head = [h('h2', { text: '種類別の Q&A', tabindex: '-1' }), h('span', { class: 'count', text: list.length + ' / ' + all.length + ' 件' })];
+    // 関係する ID で絞り込んでいることを一覧の頭でも見せ、ここで外せるようにする
+    if (Q.f.ref) head.push(h('button', { id: 'qa-reftag', class: 'small qa-chip on', text: 'ID: ' + Q.f.ref + ' ×', 'aria-label': 'ID ' + Q.f.ref + ' の絞り込みを外す', onclick: function () {
+      Q.f.ref = '';
+      Q.focusTo = '#qa-list h2';
+      render();
+    } }));
+    var kids = [h('div', { class: 'sec-head' }, head)];
     if (!all.length) kids.push(h('p', { class: 'muted', text: 'まだ Q&A がありません。上の「取り込み」から NotebookLM の返答を貼ってください' }));
     else if (!list.length) kids.push(h('p', { class: 'muted', text: '当てはまる Q&A はありません' }));
+    // 一度に出すのは Q.limit 件まで（種類の見出しの件数と内訳は全件で数える）
+    var left = Q.limit;
     Qa.byKind(list).forEach(function (gr) {
+      if (left <= 0) return;
+      var shown = gr.items.slice(0, left);
+      left -= shown.length;
       var sum = QP.STATES.filter(function (s) { return gr.counts[s]; }).map(function (s) { return s + ' ' + gr.counts[s]; }).join('・');
       kids.push(fold('kind:' + gr.kind, 'qa-kind', [
         h('summary', null, [h('span', { class: 'qa-kind-name', text: gr.kind }), h('span', { class: 'count', text: gr.items.length + ' 件' }), h('span', { class: 'small muted', text: sum })])
-      ].concat(gr.items.map(card)), true));
+      ].concat(shown.map(function (it) { return card(it, ai); })), true));
     });
+    if (list.length > Q.limit) {
+      kids.push(h('div', { class: 'row' }, [h('button', { text: 'もっと見る（残り ' + (list.length - Q.limit) + ' 件）', onclick: function () { Q.limit += LIST_STEP; render(); } })]));
+    }
     return h('section', { id: 'qa-list' }, kids);
   }
 
@@ -3587,7 +3773,7 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     return [statusSection(), importSection(), toolsSection(), filterSection(all), listSection(all)];
   }
 
-  g.QbQaUi = { sections: sections, reset: reset, state: function () { return Q; } };
+  g.QbQaUi = { sections: sections, reset: reset, afterRender: afterRender, state: function () { return Q; } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // ---- js/app.js ----
@@ -4190,21 +4376,22 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
   /** フォーカスのあったボタン（行と操作）を控える。描き直すと DOM が替わるので、後で同じものに戻す */
   function focusKey() {
     var a = document.activeElement;
-    if (!a || a.tagName !== 'BUTTON') return null;
-    var tr = a.closest('tr[data-rel]'), sec = a.closest('section[id]');
-    return { sec: sec && sec.id, rel: tr && tr.getAttribute('data-rel'), op: a.getAttribute('data-op'), text: a.textContent };
+    if (!a || !(a.tagName === 'BUTTON' || (a.tagName === 'INPUT' && a.type === 'checkbox'))) return null;
+    // 行（tr）か Q&A のカード（article）など、data-rel を持つ入れ物の中の操作として覚える
+    var r = a.closest('[data-rel]'), sec = a.closest('section[id]');
+    return { sec: sec && sec.id, rel: r && r.getAttribute('data-rel'), row: !!(r && r.tagName === 'TR'), op: a.getAttribute('data-op'), text: a.textContent };
   }
   function restoreFocus(k) {
     if (!k || !k.sec) return false;
     var sec = document.getElementById(k.sec);
     if (!sec) return false;
-    var btns = Array.prototype.slice.call(sec.querySelectorAll('button'));
+    var btns = Array.prototype.slice.call(sec.querySelectorAll('button, input[type="checkbox"]'));
     var same = btns.filter(function (b) {
-      var tr = b.closest('tr[data-rel]');
-      return k.rel ? (tr && tr.getAttribute('data-rel') === k.rel && b.getAttribute('data-op') === k.op) : b.textContent === k.text;
+      var r = b.closest('[data-rel]');
+      return k.rel ? (r && r.getAttribute('data-rel') === k.rel && b.getAttribute('data-op') === k.op) : b.textContent === k.text;
     })[0];
-    // 押した行のボタンが押せなくなったら、次の押せる同じ操作のボタンへ
-    var target = same && !same.disabled ? same : btns.filter(function (b) { return !b.disabled && k.op && b.getAttribute('data-op') === k.op; })[0];
+    // 押した行のボタンが押せなくなったら、次の押せる同じ操作のボタンへ（表の行だけ。カードで別の Q&A へ飛ばさない）
+    var target = same && !same.disabled ? same : k.row ? btns.filter(function (b) { return !b.disabled && k.op && b.getAttribute('data-op') === k.op; })[0] : null;
     if (target) target.focus();
     return !!target;
   }
@@ -4233,9 +4420,11 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     nav.hidden = !S.dir || !g.QbQaUi;
     if (nav.hidden) return;
     var tabs = [['files', '資料'], ['qa', 'Q&A']];
-    nav.appendChild(h('div', { class: 'area-tabs', role: 'tablist', 'aria-label': '画面の切り替え' }, tabs.map(function (t) {
+    // タブの ARIA（tabpanel・矢印キー）は持たないので、ナビゲーションのボタンと aria-current で表す
+    nav.setAttribute('aria-label', '画面の切り替え');
+    nav.appendChild(h('div', { class: 'area-tabs' }, tabs.map(function (t) {
       var on = S.area === t[0];
-      return h('button', { type: 'button', role: 'tab', class: 'area-tab' + (on ? ' on' : ''), 'aria-selected': on ? 'true' : 'false', 'data-area': t[0], text: t[1],
+      return h('button', { type: 'button', class: 'area-tab' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null, 'data-area': t[0], text: t[1],
         onclick: function () { setArea(t[0]); } });
     })));
   }
@@ -4279,7 +4468,9 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
     var live = document.getElementById('live');
     var say = S.conv ? convText() : S.scanning ? '探しています' : '';
     if (live && live.textContent !== say) live.textContent = say;
-    if (!restoreFocus(fk) && fk && (S.busy || S.scanning)) S.pendingFocus = fk;
+    // Q&A の画面が置き先を決めていればそこへ（削除の確認・直すなど、押したボタンが消える操作）
+    var placed = qa && g.QbQaUi.afterRender ? g.QbQaUi.afterRender() : false;
+    if (!placed && !restoreFocus(fk) && fk && (S.busy || S.scanning)) S.pendingFocus = fk;
   }
 
   async function init() {

@@ -139,7 +139,7 @@
     opt = opt || {};
     var res = P().read(text);
     var at = nowIso(opt.now);
-    var taken = [], seen = {}, seenQ = {}, byQ = {};
+    var taken = [], seen = {}, seenQ = {}, byQ = {}, hit = {};
     // まとめた項目も含めて引く
     db.items.forEach(function (it) { var k = P().qkey(it.question); if (!has(byQ, k)) byQ[k] = it.id; });
     var entries = res.ok.map(function (b) {
@@ -155,7 +155,13 @@
       var cur = id ? find(db, id) : null;
       var matched = cur ? 'id' : null;
       if (!cur && has(byQ, qk)) { cur = find(db, byQ[qk]); matched = 'question'; }
+      // 同じ項目に 2 回当たったら、2 つ目は取り込まない（下見は元の項目を基準にしているので、続けて重ねると結果がずれる）
+      if (cur && has(hit, cur.id)) {
+        warnings.push(cur.id + ' はこの貼り付けの中ですでに更新するので、2 つ目は取り込みません。別の質問なら「新規として追加」にしてください');
+        return { block: b, action: 'dup', id: cur.id, warnings: warnings, question: cur.question, matched: 'paste' };
+      }
       if (cur) {
+        hit[cur.id] = 1;
         seenQ[qk] = cur.id;
         var alias = cur.mergedInto ? cur.id + ' は ' + cur.mergedInto + ' の言い換えです' : '';
         var r = mergeInto(clone(cur), b, at);
@@ -237,7 +243,8 @@
   /** 消す。代表を消すと、その言い換えはまとめが外れて単独に戻る。lastId は下げない */
   function remove(db, id, opt) {
     var i = -1;
-    for (var k = 0; k < db.items.length; k++) if (db.items[k].id === id) i = k;
+    // find と同じく最初の一致を消す
+    for (var k = 0; k < db.items.length; k++) if (db.items[k].id === id) { i = k; break; }
     if (i < 0) return false;
     var at = nowIso(opt && opt.now);
     db.lastId = Math.max(db.lastId || 0, idNum(id));
@@ -256,6 +263,13 @@
   function aliasesOf(db, id) {
     return db.items.filter(function (x) { return x.mergedInto === id; }).sort(byId);
   }
+  /** 代表 id → 言い換えの一覧（番号の順）。全件を 1 回だけなめる（一覧の描画と絞り込みで項目ごとに aliasesOf を呼ばない） */
+  function aliasIndex(db) {
+    var idx = Object.create(null);
+    db.items.forEach(function (x) { if (x.mergedInto) (idx[x.mergedInto] = idx[x.mergedInto] || []).push(x); });
+    Object.keys(idx).forEach(function (k) { idx[k].sort(byId); });
+    return { of: function (id) { return idx[id] || []; } };
+  }
   function byId(a, b) { return idNum(a.id) - idNum(b.id); }
   function low(s) { return String(s || '').normalize('NFKC').toLowerCase(); }
 
@@ -269,10 +283,11 @@
     // 入力は小文字でも受ける（ISS-12 → ISS-012）
     var refIn = f.ref ? String(f.ref).normalize('NFKC').trim().toUpperCase() : '';
     var ref = refIn ? (refsOf(refIn)[0] || refIn) : '';
+    var ai = aliasIndex(db);
     return db.items.filter(function (it) {
       if (it.mergedInto) return false;
       if (f.status && it.status !== f.status) return false;
-      var al = aliasesOf(db, it.id);
+      var al = ai.of(it.id);
       if (ref) {
         var refs = it.refs.slice();
         al.forEach(function (a) { refs = refs.concat(a.refs); });
@@ -322,7 +337,7 @@
     if (typeof d.version !== 'number') throw new Error('qa-box の Q&A のファイルではありません');
     if (d.version > VERSION) throw new Error('新しい版のファイルです（version ' + d.version + '）。qa-box を新しくしてください');
     if (d.version < VERSION) throw new Error('古い版のファイルです（version ' + d.version + '）。読めません');
-    var fixes = [], ids = {}, lastId = typeof d.lastId === 'number' && d.lastId > 0 ? Math.floor(d.lastId) : 0;
+    var fixes = [], ids = Object.create(null), lastId = typeof d.lastId === 'number' && d.lastId > 0 ? Math.floor(d.lastId) : 0;
     var items = d.items.map(function (x, i) {
       if (!x || typeof x !== 'object' || typeof x.id !== 'string' || typeof x.question !== 'string') throw new Error((i + 1) + ' 件目の形が違います（番号か質問がありません）');
       if (has(ids, x.id)) throw new Error(x.id + ' が 2 回あります');
@@ -674,7 +689,7 @@
     VERSION: VERSION, PREV_MAX: PREV_MAX, HIST_MAX: HIST_MAX, INPUT_MAX: INPUT_MAX, PASTE_MAX: PASTE_MAX, QA_MAX: QA_MAX,
     ASK_STATES: ASK_STATES, REASK_STATE: REASK_STATE, EDIT_FIELDS: EDIT_FIELDS, LABEL: LABEL, STATE_NOTE: STATE_NOTE, KIND_NOTE: KIND_NOTE, PROMPT: PROMPT,
     empty: empty, find: find, nextId: nextId, idNum: idNum, refsOf: refsOf, plan: plan, apply: apply, edit: edit, editAnswer: editAnswer, remove: remove,
-    aliasesOf: aliasesOf, filter: filter, counts: counts, byKind: byKind, toJson: toJson, fromJson: fromJson,
+    aliasesOf: aliasesOf, aliasIndex: aliasIndex, filter: filter, counts: counts, byKind: byKind, toJson: toJson, fromJson: fromJson,
     MERGE_PROMPT: MERGE_PROMPT, mergeRequest: mergeRequest, readGroups: readGroups, planMerge: planMerge, applyMerge: applyMerge, unmerge: unmerge,
     askList: askList, askText: askText, reaskList: reaskList, reaskText: reaskText, reaskManyText: reaskManyText, diffLines: diffLines,
     demote: demote, exportName: exportName, exportMd: exportMd, oneLine: oneLine

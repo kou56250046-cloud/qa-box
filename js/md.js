@@ -8,7 +8,7 @@
 
   var RE = {
     fence: /^\s*(```|~~~)\s*([\w-]*)\s*$/,
-    heading: /^(#{1,6})\s+(.*?)\s*#*\s*$/,
+    heading: /^(#{1,6})\s+(.*)$/,   // 末尾の # と空白は headText で落とす（正規表現で落とすと空白の続く行で後戻りが爆発する）
     tableRow: /^\s*\|.*\|\s*$/,
     tableSep: /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/,
     list: /^(\s*)([-*+]|\d+[.)])\s+(.*)$/,
@@ -16,6 +16,16 @@
     hr: /^\s*([-*_])(\s*\1){2,}\s*$/
   };
   var MAX_COLS = 200;   // 表の列の上限（描くときに切る）
+  var MAX_ROWS = 500;   // 表の行の上限（描くときに切る）
+  var MAX_DEPTH = 20;   // 箇条書きの入れ子の上限（それより深い項目はこの深さに並べる）
+
+  /** 見出しの文: 末尾の空白と閉じの # を文字列の操作で落とす */
+  function headText(s) {
+    var t = s.trimEnd();
+    var k = t.length;
+    while (k > 0 && t[k - 1] === '#') k--;
+    return t.slice(0, k).trimEnd();
+  }
 
   function splitRow(line) {
     var s = line.trim().replace(/^\|/, '').replace(/\|$/, '');
@@ -50,7 +60,7 @@
         continue;
       }
       if ((m = line.match(RE.heading))) {
-        blocks.push({ type: 'heading', level: m[1].length, text: m[2], line: start, end: start });
+        blocks.push({ type: 'heading', level: m[1].length, text: headText(m[2]), line: start, end: start });
         i++;
         continue;
       }
@@ -104,7 +114,7 @@
     var stack = [root];
     flat.forEach(function (it) {
       var node = { indent: it.indent, ordered: it.ordered, num: it.num, text: it.text, check: it.check, line: it.line, children: [] };
-      while (stack.length > 1 && it.indent <= stack[stack.length - 1].indent) stack.pop();
+      while (stack.length > 1 && (it.indent <= stack[stack.length - 1].indent || stack.length > MAX_DEPTH)) stack.pop();
       stack[stack.length - 1].children.push(node);
       stack.push(node);
     });
@@ -171,7 +181,7 @@
       tr.appendChild(th);
     }
     thead.appendChild(tr);
-    b.rows.forEach(function (r) {
+    b.rows.slice(0, MAX_ROWS).forEach(function (r) {
       var row = el('tr');
       for (var c2 = 0; c2 < n; c2++) {
         var td = el('td'), cell = inl(r[c2] || '', el('div', 'cell'));
@@ -186,6 +196,7 @@
     t.appendChild(tbody);
     var wrap = el('div', 'tablewrap');
     wrap.appendChild(t);
+    if (b.rows.length > MAX_ROWS) wrap.appendChild(el('p', 'muted small', '表が長いので ' + MAX_ROWS + ' 行まで出しています（残り ' + (b.rows.length - MAX_ROWS) + ' 行）'));
     return wrap;
   }
 
@@ -209,7 +220,8 @@
     };
     blocks.forEach(function (b) {
       var node = null;
-      if (b.type === 'heading') node = inl(b.text, el('h' + Math.min(6, b.level + 1)));
+      // 回答の見出しは h3 から（画面の節の h2・道具の h3 より下に置く）
+      if (b.type === 'heading') node = inl(b.text, el('h' + Math.min(6, b.level + 2)));
       else if (b.type === 'para') node = inl(b.text, el('p'));
       else if (b.type === 'quote') node = inl(b.text, el('blockquote'));
       else if (b.type === 'hr') node = el('hr');

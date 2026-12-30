@@ -597,21 +597,22 @@
   /** フォーカスのあったボタン（行と操作）を控える。描き直すと DOM が替わるので、後で同じものに戻す */
   function focusKey() {
     var a = document.activeElement;
-    if (!a || a.tagName !== 'BUTTON') return null;
-    var tr = a.closest('tr[data-rel]'), sec = a.closest('section[id]');
-    return { sec: sec && sec.id, rel: tr && tr.getAttribute('data-rel'), op: a.getAttribute('data-op'), text: a.textContent };
+    if (!a || !(a.tagName === 'BUTTON' || (a.tagName === 'INPUT' && a.type === 'checkbox'))) return null;
+    // 行（tr）か Q&A のカード（article）など、data-rel を持つ入れ物の中の操作として覚える
+    var r = a.closest('[data-rel]'), sec = a.closest('section[id]');
+    return { sec: sec && sec.id, rel: r && r.getAttribute('data-rel'), row: !!(r && r.tagName === 'TR'), op: a.getAttribute('data-op'), text: a.textContent };
   }
   function restoreFocus(k) {
     if (!k || !k.sec) return false;
     var sec = document.getElementById(k.sec);
     if (!sec) return false;
-    var btns = Array.prototype.slice.call(sec.querySelectorAll('button'));
+    var btns = Array.prototype.slice.call(sec.querySelectorAll('button, input[type="checkbox"]'));
     var same = btns.filter(function (b) {
-      var tr = b.closest('tr[data-rel]');
-      return k.rel ? (tr && tr.getAttribute('data-rel') === k.rel && b.getAttribute('data-op') === k.op) : b.textContent === k.text;
+      var r = b.closest('[data-rel]');
+      return k.rel ? (r && r.getAttribute('data-rel') === k.rel && b.getAttribute('data-op') === k.op) : b.textContent === k.text;
     })[0];
-    // 押した行のボタンが押せなくなったら、次の押せる同じ操作のボタンへ
-    var target = same && !same.disabled ? same : btns.filter(function (b) { return !b.disabled && k.op && b.getAttribute('data-op') === k.op; })[0];
+    // 押した行のボタンが押せなくなったら、次の押せる同じ操作のボタンへ（表の行だけ。カードで別の Q&A へ飛ばさない）
+    var target = same && !same.disabled ? same : k.row ? btns.filter(function (b) { return !b.disabled && k.op && b.getAttribute('data-op') === k.op; })[0] : null;
     if (target) target.focus();
     return !!target;
   }
@@ -640,9 +641,11 @@
     nav.hidden = !S.dir || !g.QbQaUi;
     if (nav.hidden) return;
     var tabs = [['files', '資料'], ['qa', 'Q&A']];
-    nav.appendChild(h('div', { class: 'area-tabs', role: 'tablist', 'aria-label': '画面の切り替え' }, tabs.map(function (t) {
+    // タブの ARIA（tabpanel・矢印キー）は持たないので、ナビゲーションのボタンと aria-current で表す
+    nav.setAttribute('aria-label', '画面の切り替え');
+    nav.appendChild(h('div', { class: 'area-tabs' }, tabs.map(function (t) {
       var on = S.area === t[0];
-      return h('button', { type: 'button', role: 'tab', class: 'area-tab' + (on ? ' on' : ''), 'aria-selected': on ? 'true' : 'false', 'data-area': t[0], text: t[1],
+      return h('button', { type: 'button', class: 'area-tab' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null, 'data-area': t[0], text: t[1],
         onclick: function () { setArea(t[0]); } });
     })));
   }
@@ -686,7 +689,9 @@
     var live = document.getElementById('live');
     var say = S.conv ? convText() : S.scanning ? '探しています' : '';
     if (live && live.textContent !== say) live.textContent = say;
-    if (!restoreFocus(fk) && fk && (S.busy || S.scanning)) S.pendingFocus = fk;
+    // Q&A の画面が置き先を決めていればそこへ（削除の確認・直すなど、押したボタンが消える操作）
+    var placed = qa && g.QbQaUi.afterRender ? g.QbQaUi.afterRender() : false;
+    if (!placed && !restoreFocus(fk) && fk && (S.busy || S.scanning)) S.pendingFocus = fk;
   }
 
   async function init() {

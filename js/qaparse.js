@@ -94,26 +94,51 @@
   }
   function pad3(n) { var s = String(n); while (s.length < 3) s = '0' + s; return s; }
 
-  /** ```markdown の囲みを外す。囲みが複数あれば中身をつなぐ（囲みの外の前置き・後書きは捨てる）。囲みが無ければ全文 */
+  var FENCE_RE = /^\s*(`{3,}|~{3,})\s*([\w-]*)\s*$/;
+  /** i 行目から先の、最初の空でない行がブロックの始まり（「## 」）か */
+  function nextIsHead(lines, i) {
+    for (; i < lines.length; i++) if (lines[i].trim()) return /^\s*##(?!#)\s/.test(lines[i]);
+    return false;
+  }
+
+  /**
+   * ```markdown の囲みを外す。囲みが複数あれば中身をつなぐ（囲みの外の前置き・後書きは捨てる）。囲みが無ければ全文。
+   * 言語名なしの ``` は外側の閉じか内側のコードの開きか見分けられない。閉じたと見た後に文が続き、次に言語名なしの ``` が来て、
+   * その次が「## 」で始まらなければ、内側のコードだったとして中身ごと戻す（回答の中のコードを黙って捨てない）
+   */
   function unwrap(text) {
     var t = String(text == null ? '' : text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     if (!/^\s*##\s/m.test(t)) return t;
-    var out = [];
+    var lines = t.split('\n'), out = [];
     var outer = null, inner = 0, found = false;
-    t.split('\n').forEach(function (line) {
-      var m = line.match(/^\s*(`{3,}|~{3,})\s*([\w-]*)\s*$/);
+    var closed = null;   // 外側を閉じたと見た囲み { fence, line, pending: [その後の行] }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i], m = line.match(FENCE_RE);
       if (!outer) {
-        if (m && (m[2] === '' || /^(markdown|md)$/i.test(m[2]))) { outer = m[1]; inner = 0; found = true; return; }
+        if (m && (m[2] === '' || /^(markdown|md)$/i.test(m[2]))) {
+          if (closed && m[2] === '' && m[1][0] === closed.fence[0] && closed.pending.some(function (l) { return l.trim(); }) && !nextIsHead(lines, i + 1)) {
+            out.push(closed.line);
+            out.push.apply(out, closed.pending);
+            out.push(line);
+            outer = closed.fence;
+            inner = 0;
+            closed = null;
+            continue;
+          }
+          outer = m[1]; inner = 0; found = true; closed = null;
+          continue;
+        }
         if (!found) out.push(line);
-        return;
+        else if (closed) closed.pending.push(line);
+        continue;
       }
       if (m && m[1][0] === outer[0]) {
         if (m[2]) inner++;
         else if (inner > 0) inner--;
-        else if (m[1].length >= outer.length) { outer = null; return; }
+        else if (m[1].length >= outer.length) { closed = { fence: outer, line: line, pending: [] }; outer = null; continue; }
       }
       out.push(line);
-    });
+    }
     if (!found) return t;
     return out.join('\n');
   }

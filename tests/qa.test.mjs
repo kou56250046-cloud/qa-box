@@ -79,12 +79,38 @@ test('新規として追加・貼った中の重複・同じ番号が 2 回', ()
   const db = load(block('新規', { q: '締め日は？' }));
   const text = block('新規', { q: '締め日は', a: '別の回答' }) + block('新規', { q: '締め日は？？', a: 'x' }) + block('Q-001', { q: 'A' }) + block('Q-001', { q: 'B' });
   const pl = Q.plan(db, text);
-  assert.deepEqual(pl.entries.map((e) => e.action), ['update', 'dup', 'update', 'new']);
+  // 3 つ目は Q-001 に 2 回目に当たるので取り込まない（下見と結果をずらさない）
+  assert.deepEqual(pl.entries.map((e) => e.action), ['update', 'dup', 'dup', 'new']);
   assert.equal(pl.entries[0].matched, 'question');
+  assert.match(pl.entries[2].warnings[0], /すでに更新する/);
   assert.match(pl.entries[3].warnings[0], /2 回出てきた/);
   const done = Q.apply(db, pl, { asNew: [0] });
   assert.deepEqual(done.added, ['Q-002', 'Q-003']);
-  assert.equal(db.items[0].question, 'A', '番号つきは質問が違っても更新');
+  assert.equal(db.items[0].question, '締め日は？');
+});
+
+test('番号つきは質問が違っても更新する', () => {
+  const db = load(block('新規', { q: '締め日は？' }));
+  Q.apply(db, Q.plan(db, block('Q-001', { q: 'A' })));
+  assert.equal(db.items[0].question, 'A');
+});
+
+test('1 回の貼り付けで同じ項目に 2 回当たると、2 つ目は dup（番号と質問のどちらの順でも）', () => {
+  const db = load(block('新規', { q: 'A', a: 'a0' }));
+  for (const text of [block('Q-001', { q: "A'", a: 'a1' }) + block('新規', { q: 'A', a: 'a2' }), block('新規', { q: 'A', a: 'a2' }) + block('Q-001', { q: "A'", a: 'a1' })]) {
+    const pl = Q.plan(db, text);
+    assert.deepEqual(pl.entries.map((e) => e.action), ['update', 'dup']);
+    assert.equal(pl.entries[1].id, 'Q-001');
+  }
+});
+
+test('qa.json の番号が __proto__ でも重複を見つけ、remove は最初の一致を消す', () => {
+  const it = (q) => ({ id: '__proto__', kind: '設計・開発', status: '確認済み', question: q, answer: '' });
+  assert.throws(() => Q.fromJson(JSON.stringify({ app: 'qa-box', kind: 'qa', version: 3, items: [it('a'), it('b')] })), /2 回あります/);
+  const db = Q.fromJson(JSON.stringify({ app: 'qa-box', kind: 'qa', version: 3, items: [{ id: 'Q-001', question: 'a' }] })).db;
+  db.items.push(Object.assign({}, db.items[0], { question: 'b' }));
+  Q.remove(db, 'Q-001');
+  assert.equal(db.items[0].question, 'b');
 });
 
 test('重複の新規を 2 回貼ると 2 回目は dup', () => {

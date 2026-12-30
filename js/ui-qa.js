@@ -11,9 +11,13 @@
   var BACKUP_GAP = 10 * 60 * 1000, BACKUP_KEEP = 30;
   var BACKUP_RE = /^qa_\d{8}-\d{6}\.json$/;
   var STATE_CLASS = { '確認済み': 's-ok', '要確認': 's-ask', '回答が怪しい': 's-doubt', '資料に無い': 's-none' };
+  var LIST_STEP = 100;          // 一覧に一度に出す件数（「もっと見る」で足す）
+  var SEARCH_WAIT = 120;        // 検索・ID の欄に打ってから一覧を描き直すまで（ms）
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
   var Q = null;   // Q&A の状態。フォルダを開き直すと作り直す
   var C = null;   // 最後に受け取った ctx
+  var listTimer = 0;   // 検索の欄の待ち
 
   function fresh() {
     return {
@@ -28,12 +32,15 @@
       parts: null,              // 2 通以上に分けた文 { title, list }
       f: { text: '', status: '', ref: '' },
       open: {},                 // details の開閉（描き直しで失わない）。key → 開いているか
-      editing: '', confirmDelete: ''
+      editing: '', confirmDelete: '',
+      draft: null,              // 「直す」の入力中の値 { id, v: { key: 値 } }（描き直しで失わない）
+      focusTo: '',              // 次の描き直しの後にフォーカスを置く要素（CSS の選び方）
+      limit: LIST_STEP          // 一覧に出す件数
     };
   }
   Q = fresh();
 
-  function reset() { Q = fresh(); }
+  function reset() { clearTimeout(listTimer); Q = fresh(); }
   function canChange() { return Q.loaded && !Q.error && !Q.blocked && !Q.exporting; }
   function h(t, a, k) { return C.h(t, a, k); }
   function render() { if (C) C.render(); }
@@ -179,12 +186,17 @@
     if (Q.planRev !== Q.rev) { Q.plan = null; C.toast('Q&A が変わったので、下見をやり直してください', true); render(); return; }
     var asNew = Object.keys(Q.asNew).filter(function (k) { return Q.asNew[k]; }).map(Number);
     var done = null, pl = Q.plan;
-    change(function (db) { done = Qa.apply(db, pl, { asNew: asNew }); return done.added.length + done.updated.length > 0; });
+    // 下見と貼った文は change の描き直しの前に片付ける（描き直しを 2 回しない）
+    var changed = change(function (db) {
+      done = Qa.apply(db, pl, { asNew: asNew });
+      if (done.added.length + done.updated.length === 0) return false;
+      Q.plan = null;
+      Q.paste = '';
+      return true;
+    });
     if (!done) return;
-    Q.plan = null;
-    Q.paste = '';
     C.toast('取り込みました: 追加 ' + done.added.length + ' 件・更新 ' + done.updated.length + ' 件・取り込まない ' + done.skipped.length + ' 件');
-    render();
+    if (!changed) { Q.plan = null; Q.paste = ''; render(); }
   }
 
   function mergePreview() {
@@ -201,12 +213,14 @@
     if (!Q.groups) return;
     if (Q.mergeRev !== Q.rev) { Q.groups = null; C.toast('Q&A が変わったので、下見をやり直してください', true); render(); return; }
     var pl = Qa.planMerge(Q.db, Q.groups, Q.checked), n = 0;
-    change(function (db) { n = Qa.applyMerge(db, pl); return n > 0; });
-    if (!n) return;
-    Q.groups = null;
-    Q.mergePaste = '';
-    C.toast(n + ' 件を言い換えとしてまとめました');
-    render();
+    change(function (db) {
+      n = Qa.applyMerge(db, pl);
+      if (!n) return false;
+      Q.groups = null;
+      Q.mergePaste = '';
+      return true;
+    });
+    if (n) C.toast(n + ' 件を言い換えとしてまとめました');
   }
 
   async function writeExport() {
@@ -229,14 +243,34 @@
 
   // ---------- 描画 ----------
 
-  /** 開閉を覚える details。kids の先頭は summary。def は初めて出すときに開くか */
+  /**
+   * 開閉を覚える details。kids の先頭は summary。def は初めて出すときに開くか。
+   * kids の 2 つ目が関数なら、中身は開いたときに作る（閉じた前の版・履歴・言い換えを毎回組まない）
+   */
   function fold(key, cls, kids, def) {
-    var open = Object.prototype.hasOwnProperty.call(Q.open, key) ? Q.open[key] : !!def;
-    var d = h('details', { class: cls || null, open: open, 'data-key': key }, kids);
-    d.addEventListener('toggle', function () { Q.open[key] = d.open; });
+    var open = has(Q.open, key) ? Q.open[key] : !!def;
+    var lazy = typeof kids[1] === 'function' ? kids[1] : null;
+    var d = h('details', { class: cls || null, open: open, 'data-key': key }, lazy ? [kids[0]] : kids);
+    var built = !lazy;
+    var build = function () {
+      if (built) return;
+      built = true;
+      [].concat(lazy()).forEach(function (k) { if (k) d.appendChild(k); });
+    };
+    if (open) build();
+    d.addEventListener('toggle', function () {
+      if (d.open) build();
+      // 作ったときの開閉で届く toggle は記録しない（記録すると既定が最初の値で固まる）
+      if (!has(Q.open, key) && d.open === !!def) return;
+      Q.open[key] = d.open;
+    });
     return d;
   }
-  function mark(state) { return h('span', { class: 'mark qa-mark ' + (STATE_CLASS[state] || ''), text: state }); }
+  function mark(state) { return h('span', { class: 'mark qa-mark ' + (has(STATE_CLASS, state) ? STATE_CLASS[state] : ''), text: state }); }
+  /** 回答の md を描く。描けない回答（壊れた入れ子など）は生の文字で出し、画面全体を止めない */
+  function mdBox(text) {
+    try { return Md.render(text); } catch (e) { return h('pre', { class: 'qa-pre', text: text }); }
+  }
   function warnList(list) { return list.length ? h('ul', { class: 'qa-warn small' }, list.map(function (w) { return h('li', { text: w }); })) : null; }
   function textarea(id, value, label, rows, oninput) {
     var t = h('textarea', { id: id, rows: String(rows || 6), 'aria-label': label, spellcheck: 'false', disabled: !canChange() });
@@ -244,13 +278,30 @@
     t.addEventListener('input', function () { oninput(t.value); });
     return t;
   }
-  /** 描き直した後に、入力欄へフォーカスと文字の位置を戻す */
-  function refocus(id) {
-    var el = document.getElementById(id);
-    if (!el) return;
-    el.focus();
-    try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* 選べない欄 */ }
+  /** 検索・ID の欄に打ったら、少し待って一覧の節だけを差し替える（欄は作り直さない。日本語の変換を切らない） */
+  function later() {
+    clearTimeout(listTimer);
+    listTimer = setTimeout(updateList, SEARCH_WAIT);
   }
+  function updateList() {
+    listTimer = 0;
+    var old = document.getElementById('qa-list');
+    if (!old || !C || !Q.loaded || Q.error || !Q.db) return;
+    Q.limit = LIST_STEP;
+    old.parentNode.replaceChild(listSection(Qa.filter(Q.db, {})), old);
+    var clr = document.getElementById('qa-clear');
+    if (clr) clr.hidden = !(Q.f.text || Q.f.ref || Q.f.status);
+  }
+  /** 描き直しの後に、決めておいた要素へフォーカスを置く（app.js の render が呼ぶ）。置いたら true */
+  function afterRender() {
+    var sel = Q.focusTo;
+    Q.focusTo = '';
+    var el = sel ? document.querySelector(sel) : null;
+    if (!el) return false;
+    el.focus();
+    return true;
+  }
+  function cardSel(id) { return 'article.qa-card[data-id="' + CSS.escape(id) + '"]'; }
 
   function statusSection() {
     var kids = [];
@@ -294,12 +345,15 @@
           h('thead', null, [h('tr', null, ['番号', '扱い', '種類・状態', '質問', '知らせ'].map(function (t) { return h('th', { scope: 'col', text: t }); }))]),
           h('tbody', null, pl.entries.map(function (e, i) {
             var canNew = e.action === 'update' || e.action === 'dup';
-            return h('tr', null, [
+            // 「更新」は回答がどう変わるかを畳んで見せる
+            var cur = e.action === 'update' && !Q.asNew[i] ? Qa.find(db, e.id) : null;
+            var diff = cur && cur.answer !== e.block.answer ? fold('pd:' + i + ':' + e.id, 'qa-fold', [h('summary', { class: 'small', text: '回答の差分' }), function () { return diffBox(cur.answer, e.block.answer); }]) : null;
+            return h('tr', { 'data-rel': 'p' + i }, [
               h('td', { text: e.id }),
               h('td', null, [h('span', { class: 'qa-act a-' + e.action, text: Q.asNew[i] ? '新規として追加' : ACTION_LABEL[e.action] }),
-                canNew ? h('label', { class: 'small qa-asnew' }, [h('input', { type: 'checkbox', checked: !!Q.asNew[i], onchange: function (ev) { Q.asNew[i] = ev.target.checked; render(); } }), ' 新規として追加']) : null]),
+                canNew ? h('label', { class: 'small qa-asnew' }, [h('input', { type: 'checkbox', 'data-op': 'asnew', checked: !!Q.asNew[i], onchange: function (ev) { Q.asNew[i] = ev.target.checked; render(); } }), ' 新規として追加']) : null]),
               h('td', null, [h('div', { class: 'small', text: e.block.fields.kind }), mark(e.block.fields.status)]),
-              h('td', { class: 'qa-q', text: Qa.oneLine(e.block.question, 120) }),
+              h('td', { class: 'qa-q' }, [h('div', { text: Qa.oneLine(e.block.question, 120) }), diff]),
               h('td', null, [warnList(e.warnings)])
             ]);
           }))
@@ -345,8 +399,8 @@
       var pl = Qa.planMerge(db, Q.groups, Q.checked);
       var q = function (id) { var it = Qa.find(db, id); return it ? Qa.oneLine(it.question, 80) : '（無い番号）'; };
       kids.push(h('ul', { class: 'qa-groups' }, pl.map(function (p, i) {
-        return h('li', { class: p.ok ? '' : 'is-ng' }, [
-          h('label', null, [h('input', { type: 'checkbox', checked: p.checked, disabled: !p.ok, 'aria-label': (i + 1) + ' 組目をまとめる', onchange: function (ev) { Q.checked[i] = ev.target.checked; render(); } }),
+        return h('li', { class: p.ok ? '' : 'is-ng', 'data-rel': 'g' + i }, [
+          h('label', null, [h('input', { type: 'checkbox', 'data-op': 'check', checked: p.checked, disabled: !p.ok, 'aria-label': (i + 1) + ' 組目をまとめる', onchange: function (ev) { Q.checked[i] = ev.target.checked; render(); } }),
             h('b', { text: ' 代表 ' + p.rep }), h('span', { text: ' ' + q(p.rep) })]),
           h('ul', null, p.members.map(function (m) { return h('li', null, [h('b', { text: m + ' ' }), h('span', { text: q(m) })]); })),
           warnList(p.warnings)
@@ -363,7 +417,7 @@
     return h('div', { class: 'qa-box' }, [
       h('h3', { text: '人に聞くこと' }),
       fold('ask', 'qa-ask', [
-        h('summary', { text: '人に聞くこと ' + list.length + ' 件（要確認・資料に無い）' }),
+        h('summary', { text: '一覧 ' + list.length + ' 件（要確認・資料に無い）' }),
         list.length ? h('pre', { class: 'qa-pre', text: body }) : h('p', { class: 'muted small', text: '人に聞くことはありません' })
       ]),
       h('div', { class: 'row' }, [h('button', { text: '人に聞くことをコピー', onclick: function () {
@@ -394,24 +448,31 @@
     ]);
   }
 
+  /** ときどき使う道具（まとめ・人に聞くこと・聞き直し・Q&A 集）。既定は畳んで、毎回使う一覧を上に寄せる */
   function toolsSection() {
-    return h('section', { id: 'qa-tools' }, [
-      h('div', { class: 'sec-head' }, [h('h2', { text: 'NotebookLM・人とのやりとり' })]),
+    var ask = Qa.askList(Q.db).length, reask = Qa.reaskList(Q.db).length;
+    return h('section', { id: 'qa-tools' }, [fold('tools', 'qa-tools-fold', [
+      h('summary', null, [h('h2', { text: 'NotebookLM・人とのやりとり' }),
+        h('span', { class: 'small muted', text: 'まとめ・人に聞くこと ' + ask + ' 件・聞き直し ' + reask + ' 件・Q&A 集' })]),
       partsBox(),
       h('div', { class: 'qa-grid' }, [mergeBox(), askBox(), reaskBox(), exportBox()])
-    ]);
+    ], !!(Q.parts || Q.groups))]);
   }
 
   function filterSection(all) {
     var c = Qa.counts(all);
     var btn = function (st, label, n) {
       var on = Q.f.status === st;
-      return h('button', { class: 'small qa-chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', text: label + ' ' + n, onclick: function () { Q.f.status = st; render(); } });
+      return h('button', { class: 'small qa-chip' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', text: label + ' ' + n, onclick: function () { Q.f.status = st; Q.limit = LIST_STEP; render(); } });
     };
     var input = function (id, key, label, ph) {
       var el = h('input', { id: id, type: 'search', 'aria-label': label, placeholder: ph });
+      var composing = false;
       el.value = Q.f[key];
-      el.addEventListener('input', function () { Q.f[key] = el.value; render(); refocus(id); });
+      // 変換中は一覧を描き直さない。確定してから描く
+      el.addEventListener('compositionstart', function () { composing = true; });
+      el.addEventListener('compositionend', function () { composing = false; Q.f[key] = el.value; later(); });
+      el.addEventListener('input', function (ev) { Q.f[key] = el.value; if (composing || ev.isComposing) return; later(); });
       return el;
     };
     return h('section', { id: 'qa-filter' }, [
@@ -419,7 +480,8 @@
       h('div', { class: 'row qa-inputs' }, [
         input('qa-search', 'text', '検索', '検索（質問・回答・根拠・メモ）'),
         input('qa-ref', 'ref', '関係する ID で絞り込む', 'ID（例 ISS-012）'),
-        Q.f.text || Q.f.ref || Q.f.status ? h('button', { class: 'small quiet', text: '絞り込みを外す', onclick: function () { Q.f = { text: '', status: '', ref: '' }; render(); } }) : null
+        // 欄に打っても節を作り直さないので、ボタンは常に作って hidden で出し分ける
+        h('button', { id: 'qa-clear', class: 'small quiet', text: '絞り込みを外す', hidden: !(Q.f.text || Q.f.ref || Q.f.status), onclick: function () { Q.f = { text: '', status: '', ref: '' }; Q.limit = LIST_STEP; render(); } })
       ])
     ]);
   }
@@ -430,108 +492,167 @@
     }));
   }
 
+  function endEdit(id) {
+    Q.editing = '';
+    Q.draft = null;
+    Q.focusTo = cardSel(id) + ' button[data-op="edit"]';
+  }
+
   function editForm(it) {
     var fields = {};
+    // 入力中の値は Q.draft に持つ（ほかの操作で描き直しても消さない）
+    if (!Q.draft || Q.draft.id !== it.id) Q.draft = { id: it.id, v: {} };
+    var dv = Q.draft.v;
+    var keep = function (key, el) {
+      el.value = has(dv, key) ? dv[key] : it[key];
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () { dv[key] = el.value; });
+      fields[key] = el;
+      return el;
+    };
     var sel = function (key, opts) {
-      var s = h('select', { 'aria-label': Qa.LABEL[key] }, opts.map(function (o) { return h('option', { value: o, text: o }); }));
-      s.value = it[key];
-      fields[key] = s;
+      var s = keep(key, h('select', { 'aria-label': Qa.LABEL[key] }, opts.map(function (o) { return h('option', { value: o, text: o }); })));
       return h('label', { class: 'qa-field' }, [h('span', { text: Qa.LABEL[key] }), s]);
     };
     var txt = function (key, rows) {
-      var t = h(rows ? 'textarea' : 'input', rows ? { rows: String(rows), 'aria-label': Qa.LABEL[key] } : { type: 'text', 'aria-label': Qa.LABEL[key] });
-      t.value = it[key];
-      fields[key] = t;
+      var t = keep(key, h(rows ? 'textarea' : 'input', rows ? { rows: String(rows), 'aria-label': Qa.LABEL[key] } : { type: 'text', 'aria-label': Qa.LABEL[key] }));
       return h('label', { class: 'qa-field' + (rows ? ' wide' : '') }, [h('span', { text: Qa.LABEL[key] }), t]);
     };
     return h('div', { class: 'qa-edit' }, [
       sel('kind', QP.KINDS.concat([QP.OTHER])), sel('status', QP.STATES), txt('source'), txt('reason'), txt('note', 3), txt('answer', 8),
       h('div', { class: 'row' }, [
-        h('button', { class: 'primary small', text: '保存', disabled: !canChange(), onclick: function () {
+        h('button', { class: 'primary small', text: '保存', 'data-op': 'save', disabled: !canChange(), onclick: function () {
           var id = it.id;
-          change(function (db) {
+          var changed = change(function (db) {
             var n = 0;
             Qa.EDIT_FIELDS.forEach(function (k) { if (Qa.edit(db, id, k, fields[k].value)) n++; });
             if (Qa.editAnswer(db, id, fields.answer.value)) n++;
-            Q.editing = '';
+            endEdit(id);
             return n > 0;
           });
-          Q.editing = '';
-          render();
+          if (!changed) { endEdit(id); render(); }
         } }),
-        h('button', { class: 'small', text: 'やめる', onclick: function () { Q.editing = ''; render(); } })
+        h('button', { class: 'small', text: 'やめる', 'data-op': 'cancel-edit', onclick: function () { endEdit(it.id); render(); } })
       ])
     ]);
   }
 
-  function card(it) {
-    var db = Q.db, al = Qa.aliasesOf(db, it.id);
+  function card(it, ai) {
+    var al = ai.of(it.id);
     var kids = [
       h('div', { class: 'qa-card-head' }, [h('span', { class: 'qa-id', text: it.id }), mark(it.status), it.edited.status ? h('span', { class: 'small muted', text: '（手で直した）' }) : null]),
       h('div', { class: 'qa-question', text: it.question })
     ];
     if (Q.editing === it.id) kids.push(editForm(it));
     else {
-      kids.push(h('div', { class: 'qa-answer' }, [Md.render(it.answer)]));
+      kids.push(h('div', { class: 'qa-answer' }, [mdBox(it.answer)]));
       var meta = [];
       if (it.source) meta.push(h('div', null, [h('span', { class: 'qa-k', text: '根拠' }), h('span', { text: it.source })]));
       if (it.reason) meta.push(h('div', null, [h('span', { class: 'qa-k', text: '理由' }), h('span', { text: it.reason })]));
       var refs = it.refs.slice();
       al.forEach(function (a) { a.refs.forEach(function (r) { if (refs.indexOf(r) < 0) refs.push(r); }); });
       if (refs.length) meta.push(h('div', null, [h('span', { class: 'qa-k', text: '関係' })].concat(refs.map(function (r) {
-        return h('button', { class: 'link qa-ref', text: r, 'aria-label': r + ' で絞り込む', onclick: function () { Q.f.ref = r; render(); } });
+        return h('button', { class: 'link qa-ref', text: r, 'data-op': 'ref:' + r, 'aria-label': r + ' で絞り込む', onclick: function () {
+          Q.f.ref = r;
+          Q.limit = LIST_STEP;
+          Q.focusTo = '#qa-reftag';
+          render();
+        } });
       }))));
       if (it.note) meta.push(h('div', { class: 'qa-note' }, [h('span', { class: 'qa-k', text: '人のメモ' }), h('span', { text: it.note })]));
       if (meta.length) kids.push(h('div', { class: 'qa-meta small' }, meta));
     }
+    // 言い換え・前の版・履歴の中身は開いたときに作る
     if (al.length) {
-      kids.push(fold('al:' + it.id, 'qa-fold', [h('summary', { text: '言い換え ' + al.length + ' 件' })].concat(al.map(function (a) {
-        return h('div', { class: 'qa-alias' }, [
-          h('div', { class: 'qa-card-head' }, [h('span', { class: 'qa-id', text: a.id }), mark(a.status),
-            h('button', { class: 'small', text: 'まとめを外す', disabled: !canChange(), 'aria-label': a.id + ' のまとめを外す', onclick: function () { change(function (db) { return Qa.unmerge(db, a.id); }); } })]),
-          h('div', { class: 'qa-question', text: a.question }),
-          h('div', { class: 'qa-answer' }, [Md.render(a.answer)])
-        ]);
-      }))));
+      kids.push(fold('al:' + it.id, 'qa-fold', [h('summary', { text: '言い換え ' + al.length + ' 件' }), function () {
+        return al.map(function (a) {
+          return h('div', { class: 'qa-alias' }, [
+            h('div', { class: 'qa-card-head' }, [h('span', { class: 'qa-id', text: a.id }), mark(a.status),
+              h('button', { class: 'small', text: 'まとめを外す', 'data-op': 'unmerge:' + a.id, disabled: !canChange(), 'aria-label': a.id + ' のまとめを外す', onclick: function () { change(function (db) { return Qa.unmerge(db, a.id); }); } })]),
+            h('div', { class: 'qa-question', text: a.question }),
+            h('div', { class: 'qa-answer' }, [mdBox(a.answer)])
+          ]);
+        });
+      }]));
     }
     if (it.prevAnswers.length) {
-      var cur = it.answer;
-      kids.push(fold('prev:' + it.id, 'qa-fold', [h('summary', { text: '前の版 ' + it.prevAnswers.length + ' 件' })].concat(it.prevAnswers.map(function (p, i) {
-        var next = i === 0 ? cur : it.prevAnswers[i - 1].answer;
-        return h('div', { class: 'qa-prev' }, [h('div', { class: 'small muted', text: (p.replacedAt ? p.replacedAt.slice(0, 16).replace('T', ' ') : '') + ' に置き換えた版（− 前 ／ ＋ 後）' }), diffBox(p.answer, next)]);
-      }))));
+      kids.push(fold('prev:' + it.id, 'qa-fold', [h('summary', { text: '前の版 ' + it.prevAnswers.length + ' 件' }), function () {
+        return it.prevAnswers.map(function (p, i) {
+          var next = i === 0 ? it.answer : it.prevAnswers[i - 1].answer;
+          return h('div', { class: 'qa-prev' }, [h('div', { class: 'small muted', text: (p.replacedAt ? p.replacedAt.slice(0, 16).replace('T', ' ') : '') + ' に置き換えた版（− 前 ／ ＋ 後）' }), diffBox(p.answer, next)]);
+        });
+      }]));
     }
-    kids.push(fold('hist:' + it.id, 'qa-fold', [h('summary', { text: '履歴 ' + it.history.length + ' 件' }),
-      h('ul', { class: 'small qa-hist' }, it.history.slice(-50).reverse().map(function (x) {
+    kids.push(fold('hist:' + it.id, 'qa-fold', [h('summary', { text: '履歴 ' + it.history.length + ' 件' }), function () {
+      return h('ul', { class: 'small qa-hist' }, it.history.slice(-50).reverse().map(function (x) {
         return h('li', { text: x.at.slice(0, 16).replace('T', ' ') + '　' + x.field + (x.from || x.to ? ': ' + Qa.oneLine(x.from, 40) + ' → ' + Qa.oneLine(x.to, 40) : '') });
-      }))]));
+      }));
+    }]));
     var ops = [
-      h('button', { class: 'small', text: '直す', disabled: !canChange(), 'aria-label': it.id + ' を直す', onclick: function () { Q.editing = it.id; Q.confirmDelete = ''; render(); } }),
-      h('button', { class: 'small', text: '聞き直しの文をコピー', 'aria-label': it.id + ' の聞き直しの文をコピー', onclick: function () { C.copyText(Qa.reaskText(it), it.id + ' の聞き直しの文'); } }),
-      h('button', { class: 'small quiet', text: '削除', disabled: !canChange(), 'aria-label': it.id + ' を削除', onclick: function () { Q.confirmDelete = it.id; render(); } })
+      h('button', { class: 'small', text: '直す', 'data-op': 'edit', disabled: !canChange(), 'aria-label': it.id + ' を直す', onclick: function () {
+        Q.editing = it.id;
+        Q.draft = null;
+        Q.confirmDelete = '';
+        Q.focusTo = cardSel(it.id) + ' .qa-edit select';
+        render();
+      } }),
+      h('button', { class: 'small', text: '聞き直しの文をコピー', 'data-op': 'reask', 'aria-label': it.id + ' の聞き直しの文をコピー', onclick: function () { C.copyText(Qa.reaskText(it), it.id + ' の聞き直しの文'); } }),
+      h('button', { class: 'small quiet', text: '削除', 'data-op': 'del', disabled: !canChange(), 'aria-label': it.id + ' を削除', onclick: function () {
+        Q.confirmDelete = it.id;
+        Q.focusTo = cardSel(it.id) + ' button[data-op="cancel-del"]';
+        render();
+      } })
     ];
     if (Q.confirmDelete === it.id) {
       ops = [h('div', { class: 'qa-confirm', role: 'group', 'aria-label': '削除の確認' }, [
         h('span', { text: it.id + ' を消します。' + (al.length ? '言い換え ' + al.length + ' 件はまとめが外れて単独に戻ります。' : '') + '消した Q&A は控えからしか戻せません' }),
-        h('button', { class: 'small danger', text: '消す', disabled: !canChange(), onclick: function () { Q.confirmDelete = ''; change(function (db) { return Qa.remove(db, it.id); }); C.toast(it.id + ' を消しました'); } }),
-        h('button', { class: 'small', text: 'やめる', onclick: function () { Q.confirmDelete = ''; render(); } })
+        h('button', { class: 'small danger', text: '消す', 'data-op': 'do-del', disabled: !canChange(), onclick: function () {
+          Q.confirmDelete = '';
+          Q.focusTo = '#qa-list h2';
+          if (change(function (db) { return Qa.remove(db, it.id); })) C.toast(it.id + ' を消しました');
+        } }),
+        h('button', { class: 'small', text: 'やめる', 'data-op': 'cancel-del', onclick: function () {
+          Q.confirmDelete = '';
+          Q.focusTo = cardSel(it.id) + ' button[data-op="del"]';
+          render();
+        } })
       ])];
     }
     kids.push(h('div', { class: 'qa-ops' }, ops));
-    return h('article', { class: 'qa-card', 'data-id': it.id }, kids);
+    return h('article', { class: 'qa-card', 'data-id': it.id, 'data-rel': it.id }, kids);
   }
 
   function listSection(all) {
     var list = Qa.filter(Q.db, Q.f);
-    var kids = [h('div', { class: 'sec-head' }, [h('h2', { text: '種類別の Q&A' }), h('span', { class: 'count', text: list.length + ' / ' + all.length + ' 件' })])];
+    // 直している項目は、絞り込みで外れても出し続ける（入力中の値を消さない）
+    if (Q.editing && !list.some(function (x) { return x.id === Q.editing; })) {
+      var ed = Qa.find(Q.db, Q.editing);
+      if (ed && !ed.mergedInto) list = list.concat([ed]);
+    }
+    var ai = Qa.aliasIndex(Q.db);
+    var head = [h('h2', { text: '種類別の Q&A', tabindex: '-1' }), h('span', { class: 'count', text: list.length + ' / ' + all.length + ' 件' })];
+    // 関係する ID で絞り込んでいることを一覧の頭でも見せ、ここで外せるようにする
+    if (Q.f.ref) head.push(h('button', { id: 'qa-reftag', class: 'small qa-chip on', text: 'ID: ' + Q.f.ref + ' ×', 'aria-label': 'ID ' + Q.f.ref + ' の絞り込みを外す', onclick: function () {
+      Q.f.ref = '';
+      Q.focusTo = '#qa-list h2';
+      render();
+    } }));
+    var kids = [h('div', { class: 'sec-head' }, head)];
     if (!all.length) kids.push(h('p', { class: 'muted', text: 'まだ Q&A がありません。上の「取り込み」から NotebookLM の返答を貼ってください' }));
     else if (!list.length) kids.push(h('p', { class: 'muted', text: '当てはまる Q&A はありません' }));
+    // 一度に出すのは Q.limit 件まで（種類の見出しの件数と内訳は全件で数える）
+    var left = Q.limit;
     Qa.byKind(list).forEach(function (gr) {
+      if (left <= 0) return;
+      var shown = gr.items.slice(0, left);
+      left -= shown.length;
       var sum = QP.STATES.filter(function (s) { return gr.counts[s]; }).map(function (s) { return s + ' ' + gr.counts[s]; }).join('・');
       kids.push(fold('kind:' + gr.kind, 'qa-kind', [
         h('summary', null, [h('span', { class: 'qa-kind-name', text: gr.kind }), h('span', { class: 'count', text: gr.items.length + ' 件' }), h('span', { class: 'small muted', text: sum })])
-      ].concat(gr.items.map(card)), true));
+      ].concat(shown.map(function (it) { return card(it, ai); })), true));
     });
+    if (list.length > Q.limit) {
+      kids.push(h('div', { class: 'row' }, [h('button', { text: 'もっと見る（残り ' + (list.length - Q.limit) + ' 件）', onclick: function () { Q.limit += LIST_STEP; render(); } })]));
+    }
     return h('section', { id: 'qa-list' }, kids);
   }
 
@@ -556,5 +677,5 @@
     return [statusSection(), importSection(), toolsSection(), filterSection(all), listSection(all)];
   }
 
-  g.QbQaUi = { sections: sections, reset: reset, state: function () { return Q; } };
+  g.QbQaUi = { sections: sections, reset: reset, afterRender: afterRender, state: function () { return Q; } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

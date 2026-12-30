@@ -352,9 +352,22 @@ button.danger:not(:disabled) { background: var(--ng); border-color: var(--ng); c
 .md .tablewrap { overflow-x: auto; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; }
 .md table { font-size: 13.5px; width: auto; min-width: 100%; }
 .md th { position: static; }
+/* 区切りの無い長い文字（URL・パス・長い ID）で横にはみ出さない。表はこれまでどおり枠の中で横に送る */
+.md, .qa-answer, .qa-id, .qa-ref { overflow-wrap: anywhere; }
+.md th, .md td { overflow-wrap: normal; }
+/* ときどき使う道具は畳む。見出しを summary の中に入れる */
+.qa-tools-fold > summary { flex-wrap: wrap; gap: 4px 12px; }
+.qa-tools-fold > summary h2 { display: inline; margin: 0; }
+.qa-tools-fold[open] > summary { margin-bottom: 10px; }
+#qa-list h2:focus { outline: none; }
+#qa-list h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 640px) {
   .qa-grid, .qa-edit { grid-template-columns: 1fr; }
   .qa-card { padding: 10px; }
   .qa-ops button { min-height: 44px; }
-  .area-tab { padding: 6px 14px; }
+  .area-tab { padding: 6px 14px; min-height: 44px; }
+  /* 指で押しやすく。入力欄は 16px 未満だと iOS が触れたときに拡大する */
+  .qa-chip, .qa-ref, #qa-tools button, #qa-import button, .qa-alias button, #qa-list .sec-head button { min-height: 44px; }
+  .qa-ref { padding: 0 6px; }
+  #qa-import textarea, #qa-tools textarea, .qa-edit textarea, .qa-edit input, .qa-edit select, .qa-inputs input { font-size: 16px; }
 }

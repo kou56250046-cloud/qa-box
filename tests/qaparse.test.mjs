@@ -83,3 +83,22 @@ test('囲みの中のコードの囲みは中身に残る', () => {
   assert.equal(r.ok.length, 1);
   assert.equal(r.ok[0].answer, '```sql\nselect 1;\n```\n後');
 });
+
+test('囲みの中の言語名なしのコードの囲みは、回答に残す', () => {
+  const F = '```';
+  const blk = ['## 新規', '種類: 設計・開発', '状態: 確認済み', '### 質問', 'SQL は？', '### 回答', '例:', F, 'SELECT 1', F, '以上'];
+  // 外側が markdown
+  const a = P.read([F + 'markdown', ...blk, F].join('\n'));
+  assert.equal(a.ok.length, 1);
+  assert.equal(a.ok[0].answer, ['例:', F, 'SELECT 1', F, '以上'].join('\n'));
+  // 回答の最後がコード
+  const b = P.read([F + 'markdown', ...blk.slice(0, -1), F].join('\n'));
+  assert.equal(b.ok[0].answer, ['例:', F, 'SELECT 1', F].join('\n'));
+});
+
+test('言語名なしの囲みが 2 つ、間に文があっても、後書き・間の文は捨てて 2 件を読む', () => {
+  const F = '```';
+  const blk = (q) => ['## 新規', '種類: 設計・開発', '状態: 確認済み', '### 質問', q, '### 回答', '答え'];
+  const r = P.read([F, ...blk('q1'), F, 'もう一つ:', F, ...blk('q2'), F, '以上です'].join('\n'));
+  assert.deepEqual(r.ok.map((x) => x.question + '|' + x.answer), ['q1|答え', 'q2|答え']);
+});

@@ -521,7 +521,7 @@ try {
   await open();
   await run('Q&A: 切り替えても資料の絞り込みが残る・ステップは Q&A で隠れる・変換中も切り替えられる', async () => {
     await T.open(window.BASE);
-    const tabs = [...document.querySelectorAll('#area [role=tab]')].map((b) => b.textContent);
+    const tabs = [...document.querySelectorAll('#area .area-tab')].map((b) => b.textContent + (b.getAttribute('aria-current') === 'page' ? '*' : ''));
     const box = T.sec('convert').querySelector('input[type=checkbox]');
     box.click();
     await T.wait(10);
@@ -539,7 +539,7 @@ try {
     const moved = T.S().area === 'qa';
     T.S().busy = false;
     QbApp.setArea('files');
-    return { ok: tabs.join() === '資料,Q&A' && stepsHidden && kept && enabled && moved, tabs, stepsHidden, kept, enabled, moved };
+    return { ok: tabs.join() === '資料*,Q&A' && stepsHidden && kept && enabled && moved, tabs, stepsHidden, kept, enabled, moved };
   });
   await open();
   await run('Q&A: 管理フォルダが無い案件では案内だけが出る', async () => {
@@ -579,19 +579,49 @@ try {
     await T.wait(10);
     T.btn('DEC-003', T.card('Q-002')).click();
     await T.wait(10);
-    const b = T.cardIds().join() + '|' + document.getElementById('qa-ref').value;
+    const b = T.cardIds().join() + '|' + document.getElementById('qa-ref').value + (document.activeElement && document.activeElement.id === 'qa-reftag' ? '|tag' : '');
     T.btn('絞り込みを外す').click();
     await T.wait(10);
+    // 検索の欄は作り直さない（フォーカスも欄もそのまま）。変換中は一覧を描き直さず、確定してから描く
+    const s0 = document.getElementById('qa-search');
+    s0.focus();
+    s0.dispatchEvent(new CompositionEvent('compositionstart'));
     T.setText('qa-search', 'ﾊﾞｯﾁ 再実行');
-    await T.wait(10);
+    await T.wait(250);
+    const whileComposing = T.cardIds().length;
+    s0.dispatchEvent(new CompositionEvent('compositionend'));
+    await T.wait(250);
     const c = T.cardIds().join();
-    const focused = document.activeElement && document.activeElement.id === 'qa-search';
+    const focused = document.activeElement === s0 && document.getElementById('qa-search') === s0 && !document.getElementById('qa-clear').hidden;
     T.setText('qa-search', '無い語のならび');
-    await T.wait(10);
+    await T.wait(250);
     const none = T.sec('qa-list').textContent.includes('当てはまる Q&A はありません');
     T.setText('qa-search', '');
+    await T.wait(250);
+    const cleared = document.getElementById('qa-clear').hidden && T.cardIds().length === 4;
+    return { ok: a === 'Q-002' && b === 'Q-002|DEC-003|tag' && whileComposing === 4 && c === 'Q-003' && focused && none && cleared, a, b, c, whileComposing, focused, cleared };
+  });
+  await run('Q&A: 「直す」の入力中に絞り込んでも打った値は消えず、絞り込みで外れても出し続ける', async () => {
+    T.btn('直す', T.card('Q-001')).click();
     await T.wait(10);
-    return { ok: a === 'Q-002' && b === 'Q-002|DEC-003' && c === 'Q-003' && focused && none, a, b, c, focused };
+    const firstFocused = document.activeElement && document.activeElement.tagName === 'SELECT' && T.card('Q-001').contains(document.activeElement);
+    const note = T.card('Q-001').querySelector('.qa-edit [aria-label="人のメモ"]');
+    note.value = '打ちかけ';
+    note.dispatchEvent(new Event('input'));
+    T.btnStart('要確認', T.sec('qa-filter')).click();
+    await T.wait(10);
+    const kept = !!T.card('Q-001') && T.card('Q-001').querySelector('.qa-edit [aria-label="人のメモ"]').value === '打ちかけ';
+    T.btnStart('すべて', T.sec('qa-filter')).click();
+    await T.wait(10);
+    T.btn('やめる', T.card('Q-001')).click();
+    await T.wait(10);
+    const back = document.activeElement && document.activeElement.getAttribute('data-op') === 'edit' && T.card('Q-001').contains(document.activeElement);
+    T.btn('直す', T.card('Q-001')).click();
+    await T.wait(10);
+    const fresh = T.card('Q-001').querySelector('.qa-edit [aria-label="人のメモ"]').value === '';
+    T.btn('やめる', T.card('Q-001')).click();
+    await T.wait(10);
+    return { ok: firstFocused && kept && back && fresh && !T.QS().draft, firstFocused, kept, back, fresh };
   });
   await run('Q&A: 手で直した状態は聞き直しの返答でも残り、回答は更新されて前の版に入る', async () => {
     await T.qaEdit('Q-002', { status: '回答が怪しい', note: '担当者に確認中' });
@@ -648,7 +678,7 @@ try {
     window.CLIP = null;
     T.btn('人に聞くことをコピー').click();
     await T.wait(10);
-    return { ok: sum.startsWith('人に聞くこと 2 件') && (window.CLIP || '').startsWith('人に聞くこと（2 件）') && window.CLIP.includes('- Q-005 帳票の締めの日付は？') && window.CLIP.includes('- Q-003 夜間バッチ'), sum, clip: window.CLIP };
+    return { ok: sum.startsWith('一覧 2 件') && (window.CLIP || '').startsWith('人に聞くこと（2 件）') && window.CLIP.includes('- Q-005 帳票の締めの日付は？') && window.CLIP.includes('- Q-003 夜間バッチ'), sum, clip: window.CLIP };
   });
   await run('Q&A: 聞き直しの文（1 件・カードから）', async () => {
     window.CLIP = null;
@@ -664,9 +694,11 @@ try {
     T.btn('削除', T.card('Q-006')).click();
     await T.wait(10);
     const asked = !!T.card('Q-006').querySelector('.qa-confirm') && !!T.card('Q-006');
+    const toCancel = document.activeElement && document.activeElement.getAttribute('data-op') === 'cancel-del';
     T.btn('消す', T.card('Q-006')).click();
     await T.qaIdle();
-    return { ok: asked && !T.card('Q-006') && !(await T.qaJson()).items.some((x) => x.id === 'Q-006') };
+    const toHead = document.activeElement && document.activeElement.tagName === 'H2';
+    return { ok: asked && toCancel && toHead && !T.card('Q-006') && !(await T.qaJson()).items.some((x) => x.id === 'Q-006'), toCancel, toHead };
   });
   await run('Q&A: Q&A 集を qa\\Q&A集_YYYYMMDD.md に書き、もう一度で同じファイルを上書きする', async () => {
     T.btn('Q&A 集を書き出す').click();

@@ -73,3 +73,19 @@ test('引用・コード・区切り線', () => {
   assert.equal(M.parse('').length, 0);
   assert.equal(M.parse(null).length, 0);
 });
+
+test('見出しの末尾の空白と # を落とし、空白の続く行でも遅くならない', () => {
+  assert.equal(M.parse('# 見出し ##  ')[0].text, '見出し');
+  assert.equal(M.parse('## C#')[0].text, 'C');
+  const t0 = Date.now();
+  const b = M.parse('# a' + ' '.repeat(20000) + 'b');
+  assert.ok(Date.now() - t0 < 500);
+  assert.equal(b[0].text, 'a' + ' '.repeat(20000) + 'b');
+});
+
+test('箇条書きの入れ子は 20 段で止める（数千段でも落ちない）', () => {
+  const src = Array.from({ length: 3000 }, (_, i) => ' '.repeat(i * 2) + '- x' + i).join('\n');
+  let depth = 0, node = M.parse(src)[0].items;
+  while (node.length) { depth++; node = node[node.length - 1].children; }
+  assert.ok(depth <= 20, 'depth ' + depth);
+});
