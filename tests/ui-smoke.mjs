@@ -159,7 +159,10 @@ async function shot(name) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: hgt, deviceScaleFactor: 1, mobile: w < 600 });
       await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
       await sleep(150);
-      const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      // ページ全体（下の表まで）を撮る
+      const m = await send('Page.getLayoutMetrics');
+      const full = m.result.cssContentSize;
+      const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: Math.min(Math.ceil(full.height), 6000), scale: 1 } });
       writeFileSync(join(SHOT_DIR, `${name}-${w}-${scheme}.png`), Buffer.from(r.result.data, 'base64'));
     }
   }
@@ -236,6 +239,18 @@ try {
     await T.rescan();
     const b = T.btnStart('要るものをまとめて変換');
     return { ok: T.S().view.convert.every((r) => r.conv === 'ok') && b.textContent === '要るものをまとめて変換（0 件）' && b.disabled, label: b.textContent };
+  });
+  await run('変換が済むと主ボタンが「md をまとめて入れたにする」に替わり、ステップは 3 つで ③ が今ここ', async () => {
+    const conv = T.btnStart('要るものをまとめて変換'), md = T.btnStart('md をまとめて入れたにする');
+    const steps = [...document.querySelectorAll('#steps .step')];
+    const cur = document.querySelector('#steps [aria-current="step"]');
+    const copy = T.btn('名前をコピー', T.row('03_設計\\仕様.xlsx'));
+    return {
+      ok: !conv.classList.contains('primary') && !!md && md.classList.contains('primary') && md.textContent === 'md をまとめて入れたにする（3 件）' &&
+        steps.length === 3 && !!cur && cur.textContent.includes('NotebookLM に入れて記録') && cur.textContent.includes('未記録 6 件') && !!copy &&
+        T.rowBtn('03_設計\\仕様.xlsx', '変換').classList.contains('quiet') && !document.getElementById('toast').hasAttribute('aria-live'),
+      md: md && md.textContent, steps: steps.length, cur: cur && cur.textContent
+    };
   });
   await run('元を変えると「更新あり」になり、変換し直すと同じ名前に上書き', async () => {
     FAKE.set('03_設計/仕様.xlsx', '@xlsx2');
@@ -414,6 +429,18 @@ try {
     window.FAKE.failWrite = null;
     const t = await FAKE.text('00_管理/notebooklm/_index.json');
     return { ok: t === '{壊れ' && T.btnStart('要るものをまとめて変換').disabled && T.rowBtn('06\\a.pdf', '入れた').disabled && /控えにも写せませんでした/.test(T.sec('folder').textContent) };
+  });
+  await open();
+  await run('「入れた」を押しても表の中のスクロール位置が先頭へ戻らない', async () => {
+    const spec = { '00_管理/': null };
+    for (let i = 0; i < 80; i++) spec['06/f' + String(i).padStart(2, '0') + '.txt'] = 'x';
+    await T.open(spec);
+    const box = () => T.sec('asis').querySelector('.scroll');
+    box().scrollTop = 900;
+    const before = box().scrollTop;
+    await T.click(T.rowBtn('06\\f40.txt', '入れた'));
+    const after = box().scrollTop;
+    return { ok: before > 0 && after === before && T.view('asis', '06\\f40.txt').enter === 'entered', before, after };
   });
   await open();
   await run('5,001 件のフォルダで打ち切りの旨が出る', async () => {

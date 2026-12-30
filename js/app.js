@@ -329,7 +329,7 @@
       ]);
     }
     var kids = [h('div', { class: 'sec-head' }, [h('h2', { text: '案件のフォルダ' }), h('div', { class: 'row' }, btns)])];
-    if (S.scanning) kids.push(h('p', { class: 'muted', role: 'status', text: '探しています…' + (S.progress ? '（' + S.progress.toLocaleString() + ' 件）' : '') }));
+    if (S.scanning) kids.push(h('p', { class: 'muted', text: '探しています…' + (S.progress ? '（' + S.progress.toLocaleString() + ' 件）' : '') }));
     if (S.admin) {
       kids.push(h('p', { class: 'small' }, ['管理フォルダ: ', h('code', { text: S.admin }), '　md の置き場: ', h('code', { text: S.admin + '\\' + NB + '\\' + SOURCES + '\\' })]));
       if (S.adminAll.length > 1) kids.push(h('p', { class: 'note', text: '管理フォルダが ' + S.adminAll.length + ' つあります。' + S.admin + ' を使います' }));
@@ -353,28 +353,33 @@
     var wait = count(both, 'enter', 'unchecked'), changed = count(both, 'enter', 'changed');
     return { ready: ready, need: need, wait: wait, changed: changed, pend: wait + changed, total: both.length };
   }
+  function reduced() { return !!(g.matchMedia && g.matchMedia('(prefers-reduced-motion: reduce)').matches); }
   function jump(id) {
     var el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (el) el.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
   }
 
-  /** ヘッダーの 4 ステップ。済み・今ここ・まだ の 3 つ */
+  /**
+   * ヘッダーの 3 ステップ。済み・今ここ・まだ の 3 つ。
+   * NotebookLM に入れるのは人の手で、このツールが分かるのは「入れた」を押したかだけなので、入れると記録は 1 つにまとめる
+   */
   function stepsBar() {
     var p = progress();
-    var done = [p.ready, p.ready && !p.need, p.ready && !p.need && !p.pend, p.ready && !p.need && !p.pend];
+    var done = [p.ready, p.ready && !p.need, p.ready && !p.need && !p.pend];
     var subs = [
       S.dir ? (p.ready ? S.dir.name : S.scanning ? '探しています' : '管理フォルダが無い') : 'まだ選んでいません',
       p.ready ? (p.need ? '要変換 ' + p.need + ' 件' : '済み') : '',
-      p.ready ? (p.pend ? '未記録 ' + p.pend + ' 件' : '済み') : '',
-      p.ready ? (p.pend ? '残り ' + p.pend + ' 件' : '済み') : ''
+      p.ready ? (p.pend ? '未記録 ' + p.pend + ' 件' : '済み') : ''
     ];
-    var labels = ['フォルダを選ぶ', '変換する', 'NotebookLM に入れる', '「入れた」を記録'];
-    var targets = ['folder', 'convert', 'asis', 'asis'];
+    var labels = ['フォルダを選ぶ', '変換する', 'NotebookLM に入れて記録'];
+    // 入れる対象は、未記録の多い方の表へ
+    var pendConv = S.view.convert.filter(function (r) { return r.enter === 'unchecked' || r.enter === 'changed'; }).length;
+    var targets = ['folder', 'convert', pendConv && pendConv >= p.pend - pendConv ? 'convert' : 'asis'];
     var cur = done.indexOf(false);
     return h('ol', { class: 'steps-list' }, labels.map(function (label, i) {
       var st = done[i] ? 'done' : i === cur ? 'cur' : 'todo';
-      return h('li', { class: 'step s-' + st, 'aria-current': i === cur ? 'step' : null }, [
-        h('button', { type: 'button', class: 'step-btn', disabled: !document.getElementById(targets[i]), onclick: function () { jump(targets[i]); } }, [
+      return h('li', { class: 'step s-' + st }, [
+        h('button', { type: 'button', class: 'step-btn', 'aria-current': i === cur ? 'step' : null, disabled: !document.getElementById(targets[i]), onclick: function () { jump(targets[i]); } }, [
           h('span', { class: 'step-no', 'aria-hidden': 'true', text: done[i] ? '✓' : String(i + 1) }),
           h('span', { class: 'step-txt' }, [h('span', { class: 'step-label', text: label }), subs[i] ? h('span', { class: 'step-sub', text: subs[i] }) : null])
         ])
@@ -386,7 +391,8 @@
     var c = S.view.convert, a = S.view.asis, p = progress();
     function card(label, n, detail, tone, target) {
       var kids = [h('span', { class: 'card-label', text: label + ' ' }), h('b', { class: 'card-num', text: String(n) }), h('span', { class: 'card-sub', text: detail })];
-      var cls = 'card' + (n && tone ? ' ' + tone : '');
+      // 0 のカードは淡く（行動につながる数字だけを目立たせる）
+      var cls = 'card' + (n && tone ? ' ' + tone : '') + (n ? '' : ' is-zero');
       return target ? h('button', { type: 'button', class: cls, onclick: function () { jump(target); } }, kids) : h('div', { class: cls }, kids);
     }
     var kids = [];
@@ -419,7 +425,14 @@
     }
     kids.push(h('span', { class: 'legend-k', text: '入れた' }));
     ['unchecked', 'changed', 'entered'].forEach(function (k) { kids.push(mark(Src.ENTER_LABEL[k], ENTER_CLASS[k], ENTER_TITLE[k])); });
-    return h('div', { class: 'legend', 'aria-label': '印の意味' }, kids);
+    return h('div', { class: 'legend', role: 'group', 'aria-label': '印の見本（重ねると意味が出ます）' }, kids);
+  }
+
+  /** 入れる対象の md 名をクリップボードへ（NotebookLM のファイル選択で名前を貼れるように） */
+  function copyName(name) {
+    var cb = g.navigator && g.navigator.clipboard;
+    if (!cb || !cb.writeText) { toast('このブラウザではコピーできません: ' + name, true); return; }
+    cb.writeText(name).then(function () { toast('コピーしました: ' + name); }, function (e) { toast('コピーできません: ' + errText(e), true); });
   }
 
   function showAllBox(kind) {
@@ -446,22 +459,28 @@
   }
 
   function th(t) { return h('th', { scope: 'col', text: t }); }
+  function convText() { return '変換中 ' + S.conv.i + ' / ' + S.conv.n + ': ' + S.conv.name; }
 
   function convertSection() {
     var all = S.view.convert;
     var shown = visible('convert', all);
     var need = Src.needConvert(all);
+    var can = shown.filter(function (r) { return r.canEnter && r.enter !== 'entered'; });
     var why = blockedReason() || (need.length ? null : '変換の要るものはありません');
+    // 次の一手を 1 つにする: 変換が要るうちは変換、済んだら「入れた」を主ボタンにする
     var tools = h('div', { class: 'tools' }, [
-      h('button', { class: 'primary', text: '要るものをまとめて変換（' + need.length + ' 件）', disabled: !canWrite() || !need.length,
+      h('button', { class: need.length ? 'primary' : '', text: '要るものをまとめて変換（' + need.length + ' 件）', disabled: !canWrite() || !need.length,
         onclick: function () { convertMany(need.map(function (r) { return r.rel; })); } }),
+      can.length ? h('button', { class: need.length ? '' : 'primary', text: 'md をまとめて入れたにする（' + can.length + ' 件）', disabled: !canWrite(),
+        title: '表示中の md を NotebookLM に入れたら押します', onclick: function () { enter(can); } }) : null,
       why && !S.conv ? h('span', { class: 'muted small reason', text: why }) : null,
       showAllBox('convert')
     ]);
     var kids = [h('div', { class: 'sec-head' }, [h('h2', null, ['変換する資料', h('span', { class: 'h2-sub', text: '（xlsx・html）' })]), h('span', { class: 'count', text: all.length + ' 件' })]),
       h('p', { class: 'muted small', text: 'NotebookLM が受け付けない形式です。md にして sources\\ に置きます' }), tools];
     if (all.length) kids.push(legend(true));
-    if (S.conv) kids.push(h('p', { class: 'progress', role: 'status', text: '変換中 ' + S.conv.i + ' / ' + S.conv.n + ': ' + S.conv.name }));
+    // 読み上げは page.html の #live が担う（ここは描き直すたびに作り直されるので role を付けない）
+    if (S.conv) kids.push(h('p', { class: 'progress', text: convText() }));
     if (!all.length) kids.push(h('p', { class: 'muted', text: '変換する資料はありません' }));
     else {
       var body = shown.map(function (r) {
@@ -472,9 +491,13 @@
           h('td', { class: 'num', 'data-label': '大きさ', text: U.size(r.size) }),
           h('td', { 'data-label': '変換の印' }, [mark(Src.CONV_LABEL[r.conv], CONV_CLASS[r.conv], CONV_TITLE[r.conv])]),
           h('td', { 'data-label': '入れた印' }, [mark(Src.ENTER_LABEL[r.enter], ENTER_CLASS[r.enter], ENTER_TITLE[r.enter])]),
-          h('td', { class: 'path small', 'data-label': 'md' }, r.md ? [h('span', { text: r.md }), r.chars != null ? h('div', { class: 'muted', text: r.chars.toLocaleString() + ' 字' }) : null] : []),
+          h('td', { class: 'path small', 'data-label': 'md' }, r.md ? [h('span', { text: r.md }),
+            h('div', { class: 'md-meta' }, [r.chars != null ? h('span', { class: 'muted', text: r.chars.toLocaleString() + ' 字' }) : null,
+              h('button', { type: 'button', class: 'link', text: '名前をコピー', 'data-op': 'copy', 'aria-label': 'md の名前をコピー: ' + r.md, onclick: function () { copyName(r.md); } })])] : []),
           h('td', { class: 'ops' }, [
-            h('button', { class: 'small', text: '変換', 'data-op': 'convert', 'aria-label': '変換: ' + r.rel, disabled: !canWrite(), onclick: function () { convertMany([r.rel]); } }),
+            // 最新の行の「変換」は控えめに（押しても同じ md を作り直すだけ）
+            h('button', { class: 'small' + (r.conv === 'ok' ? ' quiet' : ' accent'), text: '変換', 'data-op': 'convert', 'aria-label': '変換: ' + r.rel,
+              title: r.conv === 'ok' ? '最新です。押すと作り直します' : null, disabled: !canWrite(), onclick: function () { convertMany([r.rel]); } }),
             ' ',
             h('button', { class: 'small', text: '入れた', 'data-op': 'enter', 'aria-label': '入れた: ' + r.rel, title: r.canEnter ? null : ENTER_TITLE.none,
               disabled: !canWrite() || !r.canEnter || r.enter === 'entered', onclick: function () { enter([r]); } })
@@ -497,7 +520,7 @@
     var why = blockedReason();
     var tools = h('div', { class: 'tools' }, [
       showAllBox('asis'),
-      h('button', { text: '表示中をまとめて入れたにする（' + can.length + ' 件）', disabled: !canWrite() || !can.length, onclick: function () { enter(can); } }),
+      h('button', { class: can.length && !Src.needConvert(S.view.convert).length ? 'primary' : '', text: '表示中をまとめて入れたにする（' + can.length + ' 件）', disabled: !canWrite() || !can.length, onclick: function () { enter(can); } }),
       why ? h('span', { class: 'muted small reason', text: why }) : null
     ]);
     var kids = [h('div', { class: 'sec-head' }, [h('h2', null, ['そのまま入れる資料', h('span', { class: 'h2-sub', text: '（pdf・pptx・docx・csv・txt・md）' })]), h('span', { class: 'count', text: all.length + ' 件' })]),
@@ -546,14 +569,18 @@
       '入れたら「入れた」を押します。元や md が変わると「入れた後に更新あり」になるので、NotebookLM のソースを入れ直します',
       '上書きするのは、このツールが作った md（_index.json に載っているもの）だけです。md は消しません'
     ];
-    var legend = [
-      '変換の印 — 新規: まだ変換していない／更新あり: 元が変わった／md が無い: md が消えた／最新: 変わっていない',
-      '入れた印 — 未確認: まだ押していない／入れた後に更新あり: 入れ直しが要る／入れた: 済み／—: md を作ってから押せる'
-    ];
-    return h('section', { id: 'help' }, [h('details', { open: !S.dir }, [
+    // 印の意味は CONV_TITLE・ENTER_TITLE（バッジの title と同じ文）から作る。説明を 1 か所で持つため
+    function meanings(labels, titles, keys) {
+      return h('dl', { class: 'meanings' }, [].concat.apply([], keys.map(function (k) {
+        return [h('dt', null, [mark(labels[k], (titles === CONV_TITLE ? CONV_CLASS : ENTER_CLASS)[k])]), h('dd', { text: titles[k] })];
+      })));
+    }
+    // 初回の手順は空の状態のカードが見せるので、ここは閉じておく
+    return h('section', { id: 'help' }, [h('details', null, [
       h('summary', { text: '使い方と印の意味' }),
       h('ol', null, steps.map(function (s) { return h('li', { text: s }); })),
-      h('ul', { class: 'small' }, legend.map(function (s) { return h('li', { text: s }); }))
+      h('h3', { text: '変換の印' }), meanings(Src.CONV_LABEL, CONV_TITLE, ['new', 'upd', 'nomd', 'ok']),
+      h('h3', { text: '入れた印' }), meanings(Src.ENTER_LABEL, ENTER_TITLE, ['unchecked', 'changed', 'entered', 'none'])
     ])]);
   }
 
@@ -590,18 +617,28 @@
     var parts = [folderSection()];
     if (S.dir && !S.scanning) parts.push(summarySection(), convertSection(), asisSection(), missingSection());
     parts.push(helpSection());
-    // 開いている details を描き直しで閉じない
-    var open = {};
+    // 開いている details と、表の中のスクロール位置を描き直しで失わない
+    var open = {}, scrolled = {};
     main.querySelectorAll('section[id] details').forEach(function (d) { if (d.open) open[d.parentNode.id] = true; });
+    main.querySelectorAll('section[id] .scroll').forEach(function (s) { if (s.scrollTop) scrolled[s.closest('section[id]').id] = s.scrollTop; });
     main.textContent = '';
     parts.forEach(function (p) {
       if (!p) return;
       if (open[p.id]) { var d = p.querySelector('details'); if (d) d.open = true; }
       main.appendChild(p);
+      var sc = scrolled[p.id] && p.querySelector('.scroll');
+      if (sc) sc.scrollTop = scrolled[p.id];
     });
     // ステップは節を描いた後に作る（移る先の節があるかで押せるかが決まる）
     var steps = document.getElementById('steps');
     if (steps) { steps.textContent = ''; steps.appendChild(stepsBar()); }
+    // 固定のヘッダーの高さに合わせて、節へ移ったときの頭の位置を決める
+    var top = document.querySelector('.top');
+    if (top) document.documentElement.style.scrollPaddingTop = (top.offsetHeight + 12) + 'px';
+    // 読み上げ用の知らせ（要素を作り直さず、文だけ変える）
+    var live = document.getElementById('live');
+    var say = S.conv ? convText() : S.scanning ? '探しています' : '';
+    if (live && live.textContent !== say) live.textContent = say;
     if (!restoreFocus(fk) && fk && (S.busy || S.scanning)) S.pendingFocus = fk;
   }
 
