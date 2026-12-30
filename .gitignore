@@ -1,0 +1,7 @@
+# Claude の作業用（仕様・メモ）
+.claude/
+.playwright-mcp/
+# 組み立てた成果物（配布用は docs/qa-box.html）
+/index.html
+*.tmp
+node_modules/
